@@ -247,6 +247,13 @@ def build(
         "## Review Decision: "
         + ("Approve ✅ (no P1/P2 issues)" if clean else "Requires Changes 🔁")
     )
+    if not clean:
+        # A push does not start a review; the comment is the workflow's
+        # issue_comment trigger, which takes exactly this text.
+        parts.append(
+            "For a new review, push your fixes, resolve the threads of the fixed "
+            "findings, and then add a comment that says only `/ai-review`."
+        )
     return {
         "commit_id": sha,
         "event": "APPROVE" if clean else "REQUEST_CHANGES",

@@ -234,6 +234,13 @@ class BuildTests(unittest.TestCase):
             self.assertIn("\n\n## Review Decision: Requires Changes 🔁\n\n", payload["body"])
         self.assertIn("Earlier findings with an open thread: 2.", self.build(still_open=2)["body"])
 
+    def test_a_review_that_requests_changes_says_how_to_ask_for_a_new_one(self):
+        hint = "## Review Decision: Requires Changes 🔁\n\nFor a new review, push your fixes"
+        for payload in (self.build(finding(line=41)), self.build(finding(), inline=False), self.build(still_open=1)):
+            self.assertIn(hint, payload["body"])
+            self.assertIn("a comment that says only `/ai-review`.", payload["body"])
+        self.assertNotIn("/ai-review", self.build()["body"])
+
     def recorded(self, payload):
         return int(AI_REVIEW.RECORDED.search(payload["body"])[1])
 
