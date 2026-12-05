@@ -1,10 +1,11 @@
 name: AI review post test (throwaway)
 
-# Test only, never merge. The first version of this file posted made-up
-# findings through dev/scripts/ai-review.py; that part is proven (see the first
-# four reviews on the PR). This version asks GitHub what the workflow's own
-# token may do with a review verdict: request changes, approve, dismiss, and
-# resolve a thread. Every probe runs even when an earlier one fails.
+# Test only, never merge. Runs dev/scripts/ai-review.py on this PR with the
+# made-up answers in dev/scripts/ai-review-test-findings.json. No Claude run
+# and no secrets other than the job's own token.
+#
+# Round 1 is the first run of a push: a review with findings. Round 2 is a
+# re-run of that same run: a clean review.
 on:
   pull_request:
 
@@ -13,53 +14,32 @@ permissions:
   pull-requests: write
 
 jobs:
-  verdict-probe:
+  post:
     if: github.repository == 'm-ers/actuali'
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       PR: ${{ github.event.pull_request.number }}
-      REPO: ${{ github.repository }}
-      SHA: ${{ github.event.pull_request.head.sha }}
     steps:
-      - name: "Probe 1: request changes"
-        id: request
-        continue-on-error: true
-        run: |
-          gh api "repos/$REPO/pulls/$PR/reviews" -f event=REQUEST_CHANGES \
-            -f body="PROBE 1: a review that requests changes. Probe 3 dismisses it." \
-            --jq '"id=\(.id)"' | tee -a "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
 
-      - name: "Probe 2: approve"
-        continue-on-error: true
-        run: |
-          gh api "repos/$REPO/pulls/$PR/reviews" -f event=APPROVE \
-            -f body="PROBE 2: an approving review." --jq '"posted, state=\(.state)"'
+      - name: Unit tests on the runner's Python
+        run: python3 dev/scripts/test_ai_review.py
 
-      - name: "Probe 3: dismiss the review from probe 1"
-        continue-on-error: true
-        run: |
-          gh api -X PUT "repos/$REPO/pulls/$PR/reviews/${{ steps.request.outputs.id }}/dismissals" \
-            -f message="PROBE 3: dismissed by the workflow itself." --jq '"dismissed, state=\(.state)"'
+      - id: snapshot
+        run: python3 dev/scripts/ai-review.py snapshot >> "$GITHUB_OUTPUT"
 
-      - name: "Probe 4: resolve a review thread"
-        continue-on-error: true
-        run: |
-          thread=$(gh api graphql -f owner="${REPO%/*}" -f name="${REPO#*/}" -F pr="$PR" \
-            -f query='query($owner:String!,$name:String!,$pr:Int!){repository(owner:$owner,name:$name){pullRequest(number:$pr){reviewThreads(first:1){nodes{id}}}}}' \
-            --jq '.data.repository.pullRequest.reviewThreads.nodes[0].id')
-          gh api graphql -f id="$thread" \
-            -f query='mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}' \
-            --jq '"resolved=\(.data.resolveReviewThread.thread.isResolved)"'
+      - name: Earlier findings the script found on this PR
+        run: jq -c '.[] | {line, resolved}' review-threads.json
 
-      # Stays on the PR, so there is one review with a verdict to look at.
-      - name: "Probe 5: request changes, with a line comment"
-        continue-on-error: true
-        run: |
-          jq -n --arg sha "$SHA" '{
-            commit_id: $sha,
-            event: "REQUEST_CHANGES",
-            body: "## 📝 PR Summary\n\nPROBE 5, made-up finding. This review has a verdict: it requests changes.\n\n### 🚨 P1 Issues\n\n- **dev/scripts/ai-review.py (Line 59):** Test: a line comment in a review that requests changes.\n\n## Review Decision: Requires Changes 🔁",
-            comments: [{path: "dev/scripts/ai-review.py", line: 59, side: "RIGHT",
-              body: "**🚨 P1: Test: a line comment in a review that requests changes.**\n\n**Impact:** Made-up finding."}]
-          }' | gh api "repos/$REPO/pulls/$PR/reviews" --input - --jq '"posted, state=\(.state)"'
+      - name: "Round 1: a review with findings"
+        if: github.run_attempt == 1
+        env:
+          HEAD_SHA: ${{ steps.snapshot.outputs.sha }}
+        run: REVIEW="$(jq -c .findings dev/scripts/ai-review-test-findings.json)" python3 dev/scripts/ai-review.py post
+
+      - name: "Round 2: a clean review"
+        if: github.run_attempt > 1
+        env:
+          HEAD_SHA: ${{ steps.snapshot.outputs.sha }}
+        run: REVIEW="$(jq -c .clean dev/scripts/ai-review-test-findings.json)" python3 dev/scripts/ai-review.py post

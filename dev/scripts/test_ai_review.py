@@ -203,20 +203,19 @@ class BuildTests(unittest.TestCase):
         self.assertLess(body.index("### ⚠️ P2 Issues"), body.index("Second"))
         self.assertNotIn("P1 Issues", self.build(finding(line=41))["body"])
 
-    def test_a_clean_review_approves_in_the_text_only(self):
+    def test_a_clean_review_approves(self):
         payload = self.build()
         self.assertEqual(payload["body"], (
             "## 📝 PR Summary\n\nAdds a total.\n\n"
             "## Review Decision: Approve ✅ (no P1/P2 issues)"
         ))
-        self.assertEqual((payload["event"], payload["commit_id"]), ("COMMENT", "abc123"))
+        self.assertEqual((payload["event"], payload["commit_id"]), ("APPROVE", "abc123"))
 
-    def test_findings_or_open_threads_require_changes(self):
-        self.assertTrue(self.build(finding(line=41))["body"].endswith("## Review Decision: Requires Changes 🔁"))
-        body = self.build(still_open=2)["body"]
-        self.assertIn("Earlier findings with an open thread: 2.", body)
-        self.assertTrue(body.endswith("## Review Decision: Requires Changes 🔁"))
-        self.assertEqual(self.build(finding(line=41))["event"], "COMMENT")
+    def test_findings_or_open_threads_request_changes(self):
+        for payload in (self.build(finding(line=41)), self.build(finding(line=41), inline=False), self.build(still_open=2)):
+            self.assertEqual(payload["event"], "REQUEST_CHANGES")
+            self.assertTrue(payload["body"].endswith("## Review Decision: Requires Changes 🔁"))
+        self.assertIn("Earlier findings with an open thread: 2.", self.build(still_open=2)["body"])
 
 
 class CommandTests(unittest.TestCase):
@@ -242,7 +241,11 @@ class CommandTests(unittest.TestCase):
         AI_REVIEW.THREADS.write_text(json.dumps(list(threads)))
 
     def posted(self):
-        return [json.loads(stdin) for args, stdin in self.calls]
+        return [json.loads(stdin) for args, stdin in self.calls if "--input" in args]
+
+    def post(self, answer, *findings):
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.run_with_gh(answer, AI_REVIEW.post, "MattFaz/actuali", "7", "abc123", json.dumps(review(*findings)))
 
     def test_gh_passes_stdin_and_returns_the_output_byte_for_byte(self):
         Path("gh").write_text("#!/bin/sh\nprintf 'one\\rstill one\\n'; cat\n")
@@ -271,10 +274,7 @@ class CommandTests(unittest.TestCase):
 
     def test_post_sends_one_review_with_its_inline_comments(self):
         self.write_snapshot(AI_REVIEW.threads(graphql(thread_node("github-actions"), thread_node("github-actions", resolved=True))))
-        self.run_with_gh(
-            lambda args, stdin: "", AI_REVIEW.post,
-            "MattFaz/actuali", "7", "abc123", json.dumps(review(finding(line=41))),
-        )
+        self.post(lambda args, stdin: "", finding(line=41))
         self.assertEqual(len(self.calls), 1)
         self.assertEqual(self.calls[0][0], ("api", "repos/MattFaz/actuali/pulls/7/reviews", "--input", "-"))
         payload = self.posted()[0]
@@ -290,30 +290,71 @@ class CommandTests(unittest.TestCase):
                 raise subprocess.CalledProcessError(1, "gh")
             return ""
 
-        with contextlib.redirect_stderr(io.StringIO()):
-            self.run_with_gh(
-                answer, AI_REVIEW.post,
-                "MattFaz/actuali", "7", "abc123", json.dumps(review(finding(line=41))),
-            )
+        self.post(answer, finding(line=41))
         first, second = self.posted()
         self.assertEqual(len(first["comments"]), 1)
         self.assertEqual(second["comments"], [])
         self.assertIn("    **Impact:** The total is wrong.", second["body"])
+        self.assertEqual((first["event"], second["event"]), ("REQUEST_CHANGES", "REQUEST_CHANGES"))
+        self.assertEqual(len(self.calls), 2)
 
-    def test_post_fails_when_github_refuses_a_review_without_inline_comments(self):
+    def test_post_approves_a_clean_review_and_leaves_earlier_reviews_alone(self):
+        self.write_snapshot()
+        self.post(lambda args, stdin: "")
+        self.assertEqual([p["event"] for p in self.posted()], ["APPROVE"])
+        self.assertEqual(len(self.calls), 1)
+
+    def test_post_comments_and_withdraws_its_requests_where_it_may_not_approve(self):
+        self.write_snapshot()
+        reviews = (
+            "1\tCHANGES_REQUESTED\tgithub-actions[bot]\n"
+            "2\tCHANGES_REQUESTED\tMattFaz\n"
+            "3\tDISMISSED\tgithub-actions[bot]\n"
+            "4\tCOMMENTED\tgithub-actions[bot]\n"
+            "5\tCHANGES_REQUESTED\tgithub-actions\n"
+        )
+
+        def answer(args, stdin):
+            if "--input" in args and json.loads(stdin)["event"] == "APPROVE":
+                raise subprocess.CalledProcessError(1, "gh")
+            return reviews if "--paginate" in args else ""
+
+        self.post(answer)
+        self.assertEqual([p["event"] for p in self.posted()], ["APPROVE", "COMMENT"])
+        self.assertIn("Approve ✅", self.posted()[1]["body"])
+        dismissed = [args[3] for args, stdin in self.calls if "PUT" in args]
+        self.assertEqual(dismissed, [
+            "repos/MattFaz/actuali/pulls/7/reviews/1/dismissals",
+            "repos/MattFaz/actuali/pulls/7/reviews/5/dismissals",
+        ])
+
+    def test_post_keeps_its_requests_when_a_review_with_findings_goes_out_as_a_comment(self):
+        self.write_snapshot()
+
+        def answer(args, stdin):
+            if json.loads(stdin)["event"] != "COMMENT":
+                raise subprocess.CalledProcessError(1, "gh")
+            return ""
+
+        self.post(answer, finding(line=41))
+        self.assertEqual(
+            [(p["event"], len(p["comments"])) for p in self.posted()],
+            [("REQUEST_CHANGES", 1), ("REQUEST_CHANGES", 0), ("COMMENT", 0)],
+        )
+        self.assertEqual(len(self.calls), 3)
+
+    def test_post_fails_when_github_refuses_every_form(self):
         self.write_snapshot()
 
         def answer(args, stdin):
             raise subprocess.CalledProcessError(1, "gh")
 
-        for findings in ([], [finding(line=41)]):
+        for findings, tries in (([], 2), ([finding()], 2), ([finding(line=41)], 3)):
             self.calls.clear()
-            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(subprocess.CalledProcessError):
-                self.run_with_gh(
-                    answer, AI_REVIEW.post,
-                    "MattFaz/actuali", "7", "abc123", json.dumps(review(*findings)),
-                )
-            self.assertEqual(len(self.calls), 1 + bool(findings))
+            with self.assertRaises(SystemExit) as raised:
+                self.post(answer, *findings)
+            self.assertIn("none was posted", str(raised.exception.code))
+            self.assertEqual(len(self.calls), tries)
 
     def test_post_refuses_a_missing_or_partial_answer_instead_of_approving(self):
         self.write_snapshot()

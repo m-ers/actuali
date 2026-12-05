@@ -158,7 +158,8 @@ def build(
 
     A finding on a line of the diff becomes a comment on that line. Any other
     finding goes into the review text in full, as every finding does with
-    `inline=False`.
+    `inline=False`. The review approves when nothing is open, and requests
+    changes otherwise.
     """
     comments = []
     parts = ["## 📝 PR Summary", review["summary"]]
@@ -187,9 +188,12 @@ def build(
         "## Review Decision: "
         + ("Approve ✅ (no P1/P2 issues)" if clean else "Requires Changes 🔁")
     )
-    # Always COMMENT: main already blocks a merge on open threads, and a
-    # "changes requested" from this token would stay until a maintainer dismisses it.
-    return {"commit_id": sha, "event": "COMMENT", "body": "\n\n".join(parts), "comments": comments}
+    return {
+        "commit_id": sha,
+        "event": "APPROVE" if clean else "REQUEST_CHANGES",
+        "body": "\n\n".join(parts),
+        "comments": comments,
+    }
 
 
 def snapshot(repo: str, pr: str) -> None:
@@ -216,19 +220,50 @@ def post(repo: str, pr: str, sha: str, raw: str) -> None:
     file_hunks = hunks(DIFF.read_bytes().decode())
     still_open = sum(not thread["resolved"] for thread in json.loads(THREADS.read_text()))
 
-    def submit(payload: dict) -> None:
-        gh("api", f"repos/{repo}/pulls/{pr}/reviews", "--input", "-", stdin=json.dumps(payload))
+    wanted = build(review, file_hunks, still_open, sha)
+    in_text = build(review, file_hunks, still_open, sha, inline=False)
+    # Each form asks less of GitHub than the one before. It drops a whole
+    # review for one comment it cannot place (HTTP 422), and it refuses an
+    # approval from a workflow unless the repo setting "Allow GitHub Actions to
+    # create and approve pull requests" is on (HTTP 422 too). A weaker review
+    # is better than a lost one.
+    forms = [wanted, in_text, {**in_text, "event": "COMMENT"}]
+    for index, payload in enumerate(forms):
+        if payload in forms[:index]:
+            continue
+        try:
+            gh("api", f"repos/{repo}/pulls/{pr}/reviews", "--input", "-", stdin=json.dumps(payload))
+            break
+        except subprocess.CalledProcessError:
+            print(
+                f"GitHub refused the review as {payload['event']} "
+                f"with {len(payload['comments'])} line comments.",
+                file=sys.stderr,
+            )
+    else:
+        sys.exit("GitHub refused every form of the review, so none was posted.")
+    if wanted["event"] == "APPROVE" and payload["event"] != "APPROVE":
+        withdraw_requests(repo, pr)
 
-    payload = build(review, file_hunks, still_open, sha)
-    try:
-        submit(payload)
-    except subprocess.CalledProcessError:
-        if not payload["comments"]:
-            raise
-        # GitHub drops the whole review when it cannot place one comment.
-        # Losing the line anchors is better than losing the findings.
-        print("GitHub refused the inline comments; posting them in the review text.", file=sys.stderr)
-        submit(build(review, file_hunks, still_open, sha, inline=False))
+
+def withdraw_requests(repo: str, pr: str) -> None:
+    """Dismiss this reviewer's standing requests for changes.
+
+    An approval replaces them by itself. A comment does not, so without this a
+    pull request stays "changes requested" after its findings are fixed,
+    wherever the workflow may not approve.
+    """
+    listed = gh(
+        "api", "--paginate", f"repos/{repo}/pulls/{pr}/reviews",
+        "--jq", ".[] | [.id, .state, .user.login] | @tsv",
+    )
+    for line in listed.splitlines():
+        review_id, state, login = line.split("\t")
+        if state == "CHANGES_REQUESTED" and login in BOT_LOGINS:
+            gh(
+                "api", "-X", "PUT", f"repos/{repo}/pulls/{pr}/reviews/{review_id}/dismissals",
+                "-f", "message=The latest AI review found no P1/P2 issues.",
+            )
 
 
 if __name__ == "__main__":

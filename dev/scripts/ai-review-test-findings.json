@@ -1,6 +1,6 @@
 {
-  "normal": {
-    "summary": "TEST 1 of 2, made-up findings. This is how a normal review looks: a comment on each line that has a finding, and the rest in this text.",
+  "findings": {
+    "summary": "ROUND 1 of 2, made-up findings. A review with findings must request changes: red, with a comment on each line that has a finding.",
     "findings": [
       {
         "severity": "P1",
@@ -32,23 +32,8 @@
       }
     ]
   },
-  "refused": {
-    "summary": "TEST 2 of 2, made-up findings. The first finding points at line 9999, which does not exist, so GitHub refuses the line comments. The script must then post every finding in this text, with no line comments.",
-    "findings": [
-      {
-        "severity": "P1",
-        "title": "Test: a line that GitHub refuses.",
-        "path": "dev/scripts/ai-review.py",
-        "line": 9999,
-        "body": "**Impact:** Made-up finding on a line that is not in the diff."
-      },
-      {
-        "severity": "P2",
-        "title": "Test: a good line that loses its anchor together with the bad one.",
-        "path": "dev/scripts/ai-review.py",
-        "line": 59,
-        "body": "**Impact:** Made-up finding. Line 59 exists, but GitHub drops the whole review when one comment is wrong."
-      }
-    ]
+  "clean": {
+    "summary": "ROUND 2 of 2, made-up answer without findings. A clean review must approve. This repo does not let a workflow approve, so the script must post this as a comment and withdraw its earlier requests for changes.",
+    "findings": []
   }
 }
