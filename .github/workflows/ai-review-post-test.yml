@@ -8,8 +8,6 @@ name: AI review post test (throwaway)
 # re-run of that same run: a clean review.
 on:
   pull_request:
-    # Parked while ai-review-trigger-test.yml uses the pushes to this branch.
-    types: [reopened]
 
 permissions:
   contents: read
