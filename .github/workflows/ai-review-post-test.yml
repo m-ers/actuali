@@ -53,3 +53,4 @@ jobs:
           HEAD_SHA: ${{ steps.snapshot.outputs.sha }}
           SINCE: ${{ steps.snapshot.outputs.since }}
         run: REVIEW="$(jq -c .clean dev/scripts/ai-review-test-findings.json)" python3 dev/scripts/ai-review.py post
+# Push B: one commit on top of a clean review.
