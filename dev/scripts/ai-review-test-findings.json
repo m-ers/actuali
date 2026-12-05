@@ -1,0 +1,54 @@
+{
+  "normal": {
+    "summary": "TEST 1 of 2, made-up findings. This is how a normal review looks: a comment on each line that has a finding, and the rest in this text.",
+    "findings": [
+      {
+        "severity": "P1",
+        "title": "Test: a comment on one line.",
+        "path": "dev/scripts/ai-review.py",
+        "line": 27,
+        "body": "**Impact:** Made-up finding. It must sit on line 27, the `HUNK = re.compile` line.\n\n**Suggested Fix:**\n```python\n# corrected code here\n```"
+      },
+      {
+        "severity": "P2",
+        "title": "Test: a comment on several lines.",
+        "path": "dev/scripts/ai-review.py",
+        "start_line": 51,
+        "line": 56,
+        "body": "**Impact:** Made-up finding. It must cover lines 51 to 56, the whole `gh` function.\n\n**Suggested Fix:**\n```python\n# corrected code here\n```"
+      },
+      {
+        "severity": "P2",
+        "title": "Test: a finding in a file this PR does not change.",
+        "path": "Actuali/Actuali/Services/BudgetStore.swift",
+        "line": 100,
+        "body": "**Impact:** Made-up finding. GitHub takes no line comment here, so the full text must show in the review itself.\n\n**Suggested Fix:**\n```swift\n// corrected code here\n```"
+      },
+      {
+        "severity": "P2",
+        "title": "Test: a finding without a line.",
+        "path": "dev/scripts/ai-review.py",
+        "body": "**Impact:** Made-up finding about the file as a whole. The full text must show in the review itself."
+      }
+    ]
+  },
+  "refused": {
+    "summary": "TEST 2 of 2, made-up findings. The first finding points at line 9999, which does not exist, so GitHub refuses the line comments. The script must then post every finding in this text, with no line comments.",
+    "findings": [
+      {
+        "severity": "P1",
+        "title": "Test: a line that GitHub refuses.",
+        "path": "dev/scripts/ai-review.py",
+        "line": 9999,
+        "body": "**Impact:** Made-up finding on a line that is not in the diff."
+      },
+      {
+        "severity": "P2",
+        "title": "Test: a good line that loses its anchor together with the bad one.",
+        "path": "dev/scripts/ai-review.py",
+        "line": 59,
+        "body": "**Impact:** Made-up finding. Line 59 exists, but GitHub drops the whole review when one comment is wrong."
+      }
+    ]
+  }
+}

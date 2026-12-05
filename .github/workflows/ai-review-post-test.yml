@@ -1,0 +1,47 @@
+name: AI review post test (throwaway)
+
+# Test only, never merge. Runs dev/scripts/ai-review.py on this PR with the
+# made-up findings in dev/scripts/ai-review-test-findings.json, to see whether
+# the workflow token can post the review and what the review looks like. No
+# Claude run and no secrets other than the job's own token.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  post:
+    if: github.repository == 'm-ers/actuali'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      PR: ${{ github.event.pull_request.number }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Unit tests on the runner's Python
+        run: python3 --version && python3 dev/scripts/test_ai_review.py
+
+      - id: snapshot
+        run: python3 dev/scripts/ai-review.py snapshot >> "$GITHUB_OUTPUT"
+
+      # On a re-run this lists the line comments of the run before, which
+      # shows that the script recognises its own threads.
+      - name: Earlier findings the script found on this PR
+        run: cat review-threads.json
+
+      - name: "Test 1: a normal review"
+        env:
+          HEAD_SHA: ${{ steps.snapshot.outputs.sha }}
+        run: REVIEW="$(jq -c .normal dev/scripts/ai-review-test-findings.json)" python3 dev/scripts/ai-review.py post
+
+      # The extra hunk makes the script believe line 9999 is in the diff, so it
+      # sends a line comment that GitHub refuses.
+      - name: "Test 2: GitHub refuses the line comments"
+        env:
+          HEAD_SHA: ${{ steps.snapshot.outputs.sha }}
+        run: |
+          printf 'diff --git a/fake b/fake\n+++ b/dev/scripts/ai-review.py\n@@ -0,0 +9999 @@\n' >> pr.diff
+          REVIEW="$(jq -c .refused dev/scripts/ai-review-test-findings.json)" python3 dev/scripts/ai-review.py post
