@@ -1,0 +1,101 @@
+name: AI review trigger test (throwaway)
+
+# Test only, never merge. Checks the parts of the /ai-review comment trigger
+# that can run without a real comment event. No Claude run and no secrets
+# other than the job's own token.
+on:
+  pull_request:
+    types: [synchronize, edited]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  # The real job condition, pasted as is, so GitHub parses it. It is false in
+  # this repo, so this job must show as skipped.
+  parse:
+    if: >-
+      github.repository == 'MattFaz/actuali' &&
+      (
+        (github.event_name == 'pull_request_target' &&
+         !github.event.pull_request.draft &&
+         (github.event.action != 'labeled' || github.event.label.name == 'ai-review')) ||
+        (github.event_name == 'issue_comment' &&
+         github.event.issue.pull_request != null &&
+         startsWith(github.event.comment.body, '/ai-review') &&
+         (github.event.comment.user.login == github.event.issue.user.login ||
+          contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association)))
+      )
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "This job must be skipped."; exit 1
+
+  # The same condition with github.* replaced by matrix.*, on made-up events.
+  gate:
+    if: github.event.action == 'synchronize'
+    name: "gate: ${{ matrix.name }}"
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {"name": "comment by the PR author", "expect": true, "repository": "MattFaz/actuali", "event_name": "issue_comment", "event": {"issue": {"pull_request": {"url": "x"}, "user": {"login": "ann"}}, "comment": {"body": "/ai-review", "author_association": "CONTRIBUTOR", "user": {"login": "ann"}}}}
+          - {"name": "author, first PR, line break after", "expect": true, "repository": "MattFaz/actuali", "event_name": "issue_comment", "event": {"issue": {"pull_request": {"url": "x"}, "user": {"login": "ann"}}, "comment": {"body": "/ai-review\r\n", "author_association": "FIRST_TIME_CONTRIBUTOR", "user": {"login": "ann"}}}}
+          - {"name": "owner on another person's PR", "expect": true, "repository": "MattFaz/actuali", "event_name": "issue_comment", "event": {"issue": {"pull_request": {"url": "x"}, "user": {"login": "ann"}}, "comment": {"body": "/ai-review", "author_association": "OWNER", "user": {"login": "matt"}}}}
+          - {"name": "collaborator, capitals and more words", "expect": true, "repository": "MattFaz/actuali", "event_name": "issue_comment", "event": {"issue": {"pull_request": {"url": "x"}, "user": {"login": "ann"}}, "comment": {"body": "/AI-Review again please", "author_association": "COLLABORATOR", "user": {"login": "col"}}}}
+          - {"name": "another contributor", "expect": false, "repository": "MattFaz/actuali", "event_name": "issue_comment", "event": {"issue": {"pull_request": {"url": "x"}, "user": {"login": "ann"}}, "comment": {"body": "/ai-review", "author_association": "CONTRIBUTOR", "user": {"login": "bob"}}}}
+          - {"name": "a stranger", "expect": false, "repository": "MattFaz/actuali", "event_name": "issue_comment", "event": {"issue": {"pull_request": {"url": "x"}, "user": {"login": "ann"}}, "comment": {"body": "/ai-review", "author_association": "NONE", "user": {"login": "eve"}}}}
+          - {"name": "author, a normal comment", "expect": false, "repository": "MattFaz/actuali", "event_name": "issue_comment", "event": {"issue": {"pull_request": {"url": "x"}, "user": {"login": "ann"}}, "comment": {"body": "Thanks, fixed in abc.", "author_association": "CONTRIBUTOR", "user": {"login": "ann"}}}}
+          - {"name": "author, command later in the text", "expect": false, "repository": "MattFaz/actuali", "event_name": "issue_comment", "event": {"issue": {"pull_request": {"url": "x"}, "user": {"login": "ann"}}, "comment": {"body": "I will run /ai-review later", "author_association": "CONTRIBUTOR", "user": {"login": "ann"}}}}
+          - {"name": "author, line break before the command", "expect": false, "repository": "MattFaz/actuali", "event_name": "issue_comment", "event": {"issue": {"pull_request": {"url": "x"}, "user": {"login": "ann"}}, "comment": {"body": "\r\n/ai-review", "author_association": "CONTRIBUTOR", "user": {"login": "ann"}}}}
+          - {"name": "author, on an issue", "expect": false, "repository": "MattFaz/actuali", "event_name": "issue_comment", "event": {"issue": {"user": {"login": "ann"}}, "comment": {"body": "/ai-review", "author_association": "CONTRIBUTOR", "user": {"login": "ann"}}}}
+          - {"name": "PR opened as ready", "expect": true, "repository": "MattFaz/actuali", "event_name": "pull_request_target", "event": {"action": "opened", "pull_request": {"draft": false}}}
+          - {"name": "PR opened as draft", "expect": false, "repository": "MattFaz/actuali", "event_name": "pull_request_target", "event": {"action": "opened", "pull_request": {"draft": true}}}
+          - {"name": "ai-review label", "expect": true, "repository": "MattFaz/actuali", "event_name": "pull_request_target", "event": {"action": "labeled", "pull_request": {"draft": false}, "label": {"name": "ai-review"}}}
+          - {"name": "another label", "expect": false, "repository": "MattFaz/actuali", "event_name": "pull_request_target", "event": {"action": "labeled", "pull_request": {"draft": false}, "label": {"name": "bug"}}}
+          - {"name": "author comment in another repo", "expect": false, "repository": "m-ers/actuali", "event_name": "issue_comment", "event": {"issue": {"pull_request": {"url": "x"}, "user": {"login": "ann"}}, "comment": {"body": "/ai-review", "author_association": "CONTRIBUTOR", "user": {"login": "ann"}}}}
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          EXPECT: ${{ matrix.expect }}
+          GOT: >-
+            ${{
+            matrix.repository == 'MattFaz/actuali' &&
+            (
+              (matrix.event_name == 'pull_request_target' &&
+               !matrix.event.pull_request.draft &&
+               (matrix.event.action != 'labeled' || matrix.event.label.name == 'ai-review')) ||
+              (matrix.event_name == 'issue_comment' &&
+               matrix.event.issue.pull_request != null &&
+               startsWith(matrix.event.comment.body, '/ai-review') &&
+               (matrix.event.comment.user.login == matrix.event.issue.user.login ||
+                contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), matrix.event.comment.author_association)))
+            )
+            }}
+        run: |
+          echo "got=$GOT expect=$EXPECT"
+          test "$GOT" = "$EXPECT"
+
+  # One at a time: the real concurrency block (other group name) on a slow
+  # job. A push runs it. An edit of the PR text runs it only when the text
+  # contains "probe-run"; any other edit is a skipped job in the same group.
+  slow:
+    if: github.event.action == 'synchronize' || contains(github.event.pull_request.body, 'probe-run')
+    concurrency:
+      group: ai-review-probe-${{ github.event.pull_request.number || github.event.issue.number }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    steps:
+      - id: comment
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR: ${{ github.event.pull_request.number }}
+        run: echo "id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --jq '.[-1].id')" >> "$GITHUB_OUTPUT"
+
+      # The reaction step of the real workflow, without its `if` and
+      # continue-on-error, so a refusal shows.
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          COMMENT: ${{ steps.comment.outputs.id }}
+        run: gh api "repos/$GITHUB_REPOSITORY/issues/comments/$COMMENT/reactions" -f content=eyes --silent
+
+      - run: sleep 100
