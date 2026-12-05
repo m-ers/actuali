@@ -32,14 +32,24 @@ jobs:
       - name: Earlier findings the script found on this PR
         run: jq -c '.[] | {line, resolved}' review-threads.json
 
+      # "since" is empty when the whole PR is reviewed.
+      - name: Which commits this review covers
+        env:
+          SINCE: ${{ steps.snapshot.outputs.since }}
+        run: |
+          echo "head=${{ steps.snapshot.outputs.sha }} since=${SINCE:-<whole PR>}"
+          if [ -f new-commits.diff ]; then grep -E '^\+\+\+ |^@@ ' new-commits.diff; else echo "no new-commits.diff"; fi
+
       - name: "Round 1: a review with findings"
         if: github.run_attempt == 1
         env:
           HEAD_SHA: ${{ steps.snapshot.outputs.sha }}
+          SINCE: ${{ steps.snapshot.outputs.since }}
         run: REVIEW="$(jq -c .findings dev/scripts/ai-review-test-findings.json)" python3 dev/scripts/ai-review.py post
 
       - name: "Round 2: a clean review"
         if: github.run_attempt > 1
         env:
           HEAD_SHA: ${{ steps.snapshot.outputs.sha }}
+          SINCE: ${{ steps.snapshot.outputs.since }}
         run: REVIEW="$(jq -c .clean dev/scripts/ai-review-test-findings.json)" python3 dev/scripts/ai-review.py post

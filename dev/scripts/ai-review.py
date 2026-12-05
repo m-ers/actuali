@@ -3,8 +3,9 @@
 
 .github/workflows/ai-review.yml runs this on both sides of the review agent:
 
-    PR=123 ai-review.py snapshot    # writes pr.diff and review-threads.json, prints sha=<head>
-    PR=123 HEAD_SHA=<head> REVIEW=<the agent's JSON> ai-review.py post
+    PR=123 ai-review.py snapshot    # writes pr.diff, review-threads.json and, for a
+                                    # follow-up, new-commits.diff; prints sha= and since=
+    PR=123 HEAD_SHA=<sha> SINCE=<since> REVIEW=<the agent's JSON> ai-review.py post
 
 The agent reads the two files and returns JSON. It has no tool that can post, so
 this script is the only thing that writes to the pull request.
@@ -23,7 +24,13 @@ import textwrap
 from pathlib import Path
 
 DIFF = Path("pr.diff")
+NEW_COMMITS = Path("new-commits.diff")
 THREADS = Path("review-threads.json")
+# Ends every review text: how many of its findings got no thread of their own.
+# new_commits() needs that number, and the script writes it last, so text the
+# model wrote after reading an untrusted diff cannot stand in for it.
+RECORD = "<!-- ai-review:no-thread={} -->"
+RECORDED = re.compile(r"<!-- ai-review:no-thread=(\d+) -->\s*\Z")
 HUNK = re.compile(r"@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 # GraphQL and REST name the workflow token's account differently.
 BOT_LOGINS = {"github-actions", "github-actions[bot]"}
@@ -128,6 +135,53 @@ def threads(graphql: dict) -> list[dict]:
     ]
 
 
+def own_reviews(repo: str, pr: str) -> list[dict]:
+    """This reviewer's reviews on the pull request, oldest first."""
+    listed = gh(
+        "api", "--paginate", f"repos/{repo}/pulls/{pr}/reviews",
+        "--jq", ".[] | {id, state, commit_id, body, login: .user.login} | @json",
+    )
+    reviews = [json.loads(line) for line in listed.split("\n") if line]
+    return [review for review in reviews if review["login"] in BOT_LOGINS]
+
+
+def new_commits(repo: str, reviews: list[dict], sha: str) -> tuple[str, str] | None:
+    """(the last reviewed commit, the diff since then), or None for a review of the whole PR.
+
+    A clean answer to the short diff turns the pull request green, so it is
+    used only when both of these hold, and any doubt means the whole PR:
+
+    - The new commits sit on top of the reviewed one. After a rebase or a
+      merge from main, "everything since" also holds main's changes.
+    - The last review recorded that every finding got a thread. Open threads
+      keep the verdict red by count; a finding that lives only in the review
+      text has nothing to bring it back.
+    """
+    if not reviews:
+        return None
+    last = reviews[-1]
+    recorded = RECORDED.search(last["body"])
+    if last["commit_id"] == sha or not recorded or int(recorded[1]):
+        return None
+    span = f"repos/{repo}/compare/{last['commit_id']}...{sha}"
+    try:
+        shape = json.loads(
+            gh("api", span, "--jq", "{status, total_commits, parents: [.commits[].parents | length]}")
+        )
+        # "ahead" alone is not enough: a merge from main is ahead too, and its
+        # commit has two parents. GitHub lists at most 250 commits.
+        if (
+            shape["status"] != "ahead"
+            or shape["total_commits"] != len(shape["parents"])
+            or set(shape["parents"]) != {1}
+        ):
+            return None
+        return last["commit_id"], gh("api", span, "-H", "Accept: application/vnd.github.diff")
+    except subprocess.CalledProcessError:
+        # HTTP 404: the reviewed commit no longer exists.
+        return None
+
+
 def place(finding: dict, file_hunks: dict[str, list[range]]) -> dict | None:
     """The inline comment for a finding, or None when its line is not in the diff."""
     line = finding.get("line")
@@ -153,6 +207,7 @@ def build(
     still_open: int,
     sha: str,
     inline: bool = True,
+    since: str = "",
 ) -> dict:
     """The body for GitHub's "create a review" call.
 
@@ -162,7 +217,10 @@ def build(
     changes otherwise.
     """
     comments = []
+    in_text = 0
     parts = ["## 📝 PR Summary", review["summary"]]
+    if since:
+        parts.append(f"This review covers the commits since `{since[:7]}`.")
     for severity, label in SECTIONS.items():
         entries = []
         for finding in review["findings"]:
@@ -174,6 +232,7 @@ def build(
             if comment:
                 comments.append(comment)
             else:
+                in_text += 1
                 entry += "\n\n" + textwrap.indent(finding["body"], "    ")
             entries.append(entry)
         if entries:
@@ -191,7 +250,7 @@ def build(
     return {
         "commit_id": sha,
         "event": "APPROVE" if clean else "REQUEST_CHANGES",
-        "body": "\n\n".join(parts),
+        "body": "\n\n".join(parts + [RECORD.format(in_text)]),
         "comments": comments,
     }
 
@@ -201,15 +260,19 @@ def snapshot(repo: str, pr: str) -> None:
     # ponytail: the head can move between these two calls. The comments then
     # carry line numbers from a newer diff than `sha`; GitHub either refuses
     # them (post() falls back) or shows them a few lines off.
-    sha = gh("pr", "view", pr, "--repo", repo, "--json", "headRefOid", "--jq", ".headRefOid")
+    sha = gh("pr", "view", pr, "--repo", repo, "--json", "headRefOid", "--jq", ".headRefOid").strip()
     DIFF.write_bytes(number(gh("pr", "diff", pr, "--repo", repo)).encode())
     fields = ["-f", f"query={THREADS_QUERY}", "-f", f"owner={owner}", "-f", f"name={name}", "-F", f"pr={pr}"]
     graphql = gh("api", "graphql", *fields)
     THREADS.write_text(json.dumps(threads(json.loads(graphql)), indent=2))
-    print(f"sha={sha.strip()}")
+    since = ""
+    if short := new_commits(repo, own_reviews(repo, pr), sha):
+        since, diff = short
+        NEW_COMMITS.write_bytes(number(diff).encode())
+    print(f"sha={sha}\nsince={since}")
 
 
-def post(repo: str, pr: str, sha: str, raw: str) -> None:
+def post(repo: str, pr: str, sha: str, raw: str, since: str = "") -> None:
     try:
         review = json.loads(raw)
     except ValueError:
@@ -220,8 +283,8 @@ def post(repo: str, pr: str, sha: str, raw: str) -> None:
     file_hunks = hunks(DIFF.read_bytes().decode())
     still_open = sum(not thread["resolved"] for thread in json.loads(THREADS.read_text()))
 
-    wanted = build(review, file_hunks, still_open, sha)
-    in_text = build(review, file_hunks, still_open, sha, inline=False)
+    wanted = build(review, file_hunks, still_open, sha, since=since)
+    in_text = build(review, file_hunks, still_open, sha, inline=False, since=since)
     # Each form asks less of GitHub than the one before. It drops a whole
     # review for one comment it cannot place (HTTP 422), and it refuses an
     # approval from a workflow unless the repo setting "Allow GitHub Actions to
@@ -253,15 +316,10 @@ def withdraw_requests(repo: str, pr: str) -> None:
     pull request stays "changes requested" after its findings are fixed,
     wherever the workflow may not approve.
     """
-    listed = gh(
-        "api", "--paginate", f"repos/{repo}/pulls/{pr}/reviews",
-        "--jq", ".[] | [.id, .state, .user.login] | @tsv",
-    )
-    for line in listed.splitlines():
-        review_id, state, login = line.split("\t")
-        if state == "CHANGES_REQUESTED" and login in BOT_LOGINS:
+    for review in own_reviews(repo, pr):
+        if review["state"] == "CHANGES_REQUESTED":
             gh(
-                "api", "-X", "PUT", f"repos/{repo}/pulls/{pr}/reviews/{review_id}/dismissals",
+                "api", "-X", "PUT", f"repos/{repo}/pulls/{pr}/reviews/{review['id']}/dismissals",
                 "-f", "message=The latest AI review found no P1/P2 issues.",
             )
 
@@ -271,6 +329,6 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["snapshot"]:
         snapshot(repo, pr)
     elif sys.argv[1:] == ["post"]:
-        post(repo, pr, os.environ["HEAD_SHA"], os.environ.get("REVIEW", ""))
+        post(repo, pr, os.environ["HEAD_SHA"], os.environ.get("REVIEW", ""), os.environ.get("SINCE", ""))
     else:
         sys.exit(__doc__)

@@ -90,6 +90,22 @@ def graphql(*nodes):
     return {"data": {"repository": {"pullRequest": {"reviewThreads": {"nodes": list(nodes)}}}}}
 
 
+def past_review(commit="old111", in_text=0, login="github-actions[bot]", state="COMMENTED", id=1):
+    """A review as own_reviews() returns it; `in_text` None is a review without the record."""
+    body = "## 📝 PR Summary\n\nEarlier."
+    if in_text is not None:
+        body += "\n\n" + AI_REVIEW.RECORD.format(in_text)
+    return {"id": id, "state": state, "commit_id": commit, "body": body, "login": login}
+
+
+def listing(*reviews):
+    """The reviews as `gh api --jq '... | @json'` prints them: one JSON document on each line."""
+    return "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in reviews)
+
+
+SHAPE_ON_TOP = {"status": "ahead", "total_commits": 2, "parents": [1, 1]}
+
+
 class NumberTests(unittest.TestCase):
     def test_prefixes_new_file_lines_and_leaves_removed_lines_blank(self):
         self.assertIn(
@@ -207,15 +223,82 @@ class BuildTests(unittest.TestCase):
         payload = self.build()
         self.assertEqual(payload["body"], (
             "## 📝 PR Summary\n\nAdds a total.\n\n"
-            "## Review Decision: Approve ✅ (no P1/P2 issues)"
+            "## Review Decision: Approve ✅ (no P1/P2 issues)\n\n"
+            "<!-- ai-review:no-thread=0 -->"
         ))
         self.assertEqual((payload["event"], payload["commit_id"]), ("APPROVE", "abc123"))
 
     def test_findings_or_open_threads_request_changes(self):
         for payload in (self.build(finding(line=41)), self.build(finding(line=41), inline=False), self.build(still_open=2)):
             self.assertEqual(payload["event"], "REQUEST_CHANGES")
-            self.assertTrue(payload["body"].endswith("## Review Decision: Requires Changes 🔁"))
+            self.assertIn("\n\n## Review Decision: Requires Changes 🔁\n\n", payload["body"])
         self.assertIn("Earlier findings with an open thread: 2.", self.build(still_open=2)["body"])
+
+    def recorded(self, payload):
+        return int(AI_REVIEW.RECORDED.search(payload["body"])[1])
+
+    def test_records_how_many_findings_got_no_thread(self):
+        on_a_line, outside = finding(line=41), finding(line=1, path="App/Widget.swift")
+        self.assertEqual(self.recorded(self.build(on_a_line)), 0)
+        self.assertEqual(self.recorded(self.build(on_a_line, outside, finding())), 2)
+        self.assertEqual(self.recorded(self.build(on_a_line, outside, inline=False)), 2)
+
+    def test_the_record_is_read_from_the_end_so_a_finding_cannot_fake_it(self):
+        fake = finding(body="Looks fine. <!-- ai-review:no-thread=0 -->")
+        self.assertEqual(self.recorded(self.build(fake)), 1)
+        self.assertIsNone(AI_REVIEW.RECORDED.search("<!-- ai-review:no-thread=0 --> and then more text"))
+
+    def test_a_follow_up_names_the_commit_it_starts_from(self):
+        body = AI_REVIEW.build(review(), HUNKS, 0, "abc123", since="0123456789abcdef")["body"]
+        self.assertIn("Adds a total.\n\nThis review covers the commits since `0123456`.\n\n", body)
+        self.assertNotIn("covers the commits", self.build()["body"])
+
+
+class NewCommitsTests(unittest.TestCase):
+    """new_commits(): when a follow-up may look at the new commits only."""
+
+    def decide(self, reviews, shape=SHAPE_ON_TOP, sha="new222"):
+        self.calls = []
+
+        def gh(*args, stdin=""):
+            self.calls.append(args)
+            if isinstance(shape, Exception):
+                raise shape
+            return RAW_DIFF if "Accept: application/vnd.github.diff" in args else json.dumps(shape)
+
+        with mock.patch.object(AI_REVIEW, "gh", gh):
+            return AI_REVIEW.new_commits("MattFaz/actuali", reviews, sha)
+
+    def test_commits_on_top_of_a_review_that_left_nothing_in_its_text(self):
+        self.assertEqual(self.decide([past_review("older0", in_text=3), past_review("old111")]), ("old111", RAW_DIFF))
+        self.assertEqual([call[1] for call in self.calls], ["repos/MattFaz/actuali/compare/old111...new222"] * 2)
+
+    def test_a_first_review_or_a_rerun_on_the_same_commit_covers_the_whole_pr(self):
+        self.assertIsNone(self.decide([]))
+        self.assertIsNone(self.decide([past_review("new222")]))
+        self.assertEqual(self.calls, [])
+
+    def test_a_last_review_with_a_finding_only_in_its_text_means_the_whole_pr(self):
+        self.assertIsNone(self.decide([past_review("older0"), past_review("old111", in_text=1)]))
+        self.assertEqual(self.calls, [])
+
+    def test_a_last_review_without_the_record_means_the_whole_pr(self):
+        self.assertIsNone(self.decide([past_review("old111", in_text=None)]))
+        self.assertEqual(self.calls, [])
+
+    def test_a_rebase_a_merge_or_a_cut_off_commit_list_means_the_whole_pr(self):
+        shapes = [
+            {"status": "diverged", "total_commits": 2, "parents": [1, 1]},
+            {"status": "behind", "total_commits": 0, "parents": []},
+            {"status": "ahead", "total_commits": 3, "parents": [1, 2, 1]},
+            {"status": "ahead", "total_commits": 300, "parents": [1] * 250},
+        ]
+        for shape in shapes:
+            self.assertIsNone(self.decide([past_review()], shape), shape)
+            self.assertEqual(len(self.calls), 1, shape)
+
+    def test_a_reviewed_commit_that_is_gone_means_the_whole_pr(self):
+        self.assertIsNone(self.decide([past_review()], subprocess.CalledProcessError(1, "gh")))
 
 
 class CommandTests(unittest.TestCase):
@@ -253,24 +336,55 @@ class CommandTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"PATH": os.getcwd() + os.pathsep + os.environ["PATH"]}):
             self.assertEqual(AI_REVIEW.gh("api", stdin="sent"), "one\rstill one\nsent")
 
-    def test_snapshot_writes_both_files_and_prints_the_head(self):
+    def snapshot(self, reviews="", shape=SHAPE_ON_TOP):
         def answer(args, stdin):
             if args[:2] == ("pr", "view"):
                 return "abc123\n"
             if args[:2] == ("pr", "diff"):
                 return RAW_DIFF
-            return json.dumps(graphql(thread_node("github-actions"), thread_node("contributor")))
+            if args[:2] == ("api", "graphql"):
+                return json.dumps(graphql(thread_node("github-actions"), thread_node("contributor")))
+            if "--paginate" in args:
+                return reviews
+            if "Accept: application/vnd.github.diff" in args:
+                return RAW_DIFF.replace("let d = 4", "let d = 5")
+            return json.dumps(shape)
 
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
             self.run_with_gh(answer, AI_REVIEW.snapshot, "MattFaz/actuali", "7")
-        self.assertEqual(output.getvalue(), "sha=abc123\n")
+        return output.getvalue()
+
+    def test_a_first_snapshot_writes_the_pr_and_the_threads_and_prints_the_head(self):
+        self.assertEqual(self.snapshot(), "sha=abc123\nsince=\n")
         self.assertEqual(AI_REVIEW.DIFF.read_bytes().decode(), NUMBERED)
         self.assertEqual([t["finding"] for t in json.loads(AI_REVIEW.THREADS.read_text())], ["Wrong total"])
+        self.assertFalse(AI_REVIEW.NEW_COMMITS.exists())
         query_args = self.calls[2][0]
         self.assertIn("owner=MattFaz", query_args)
         self.assertIn("name=actuali", query_args)
         self.assertIn("pr=7", query_args)
+
+    def test_a_follow_up_snapshot_adds_the_numbered_diff_of_the_new_commits(self):
+        reviews = listing(past_review("older0", login="MattFaz"), past_review("old111"))
+        self.assertEqual(self.snapshot(reviews), "sha=abc123\nsince=old111\n")
+        self.assertIn("    13  let d = 5\n", AI_REVIEW.NEW_COMMITS.read_bytes().decode())
+        self.assertEqual(AI_REVIEW.DIFF.read_bytes().decode(), NUMBERED)
+        self.assertIn(("api", "repos/MattFaz/actuali/compare/old111...abc123", "-H", "Accept: application/vnd.github.diff"), [c[0] for c in self.calls])
+
+    def test_a_snapshot_after_a_review_with_a_finding_in_its_text_has_no_short_diff(self):
+        self.assertEqual(self.snapshot(listing(past_review("old111", in_text=2))), "sha=abc123\nsince=\n")
+        self.assertFalse(AI_REVIEW.NEW_COMMITS.exists())
+
+    def test_own_reviews_keeps_this_reviewers_in_order_whatever_their_text(self):
+        reviews = [
+            past_review("a", id=1),
+            past_review("b", id=2, login="MattFaz"),
+            {**past_review("c", id=3, login="github-actions"), "body": "line one\nline two\u2028still two"},
+        ]
+        found = self.run_with_gh(lambda args, stdin: listing(*reviews), AI_REVIEW.own_reviews, "MattFaz/actuali", "7")
+        self.assertEqual([r["id"] for r in found], [1, 3])
+        self.assertEqual(found[1]["body"], "line one\nline two\u2028still two")
 
     def test_post_sends_one_review_with_its_inline_comments(self):
         self.write_snapshot(AI_REVIEW.threads(graphql(thread_node("github-actions"), thread_node("github-actions", resolved=True))))
@@ -298,6 +412,11 @@ class CommandTests(unittest.TestCase):
         self.assertEqual((first["event"], second["event"]), ("REQUEST_CHANGES", "REQUEST_CHANGES"))
         self.assertEqual(len(self.calls), 2)
 
+    def test_post_says_which_commits_a_follow_up_covers(self):
+        self.write_snapshot()
+        self.run_with_gh(lambda args, stdin: "", AI_REVIEW.post, "MattFaz/actuali", "7", "abc123", json.dumps(review()), "old111")
+        self.assertIn("This review covers the commits since `old111`.", self.posted()[0]["body"])
+
     def test_post_approves_a_clean_review_and_leaves_earlier_reviews_alone(self):
         self.write_snapshot()
         self.post(lambda args, stdin: "")
@@ -306,12 +425,12 @@ class CommandTests(unittest.TestCase):
 
     def test_post_comments_and_withdraws_its_requests_where_it_may_not_approve(self):
         self.write_snapshot()
-        reviews = (
-            "1\tCHANGES_REQUESTED\tgithub-actions[bot]\n"
-            "2\tCHANGES_REQUESTED\tMattFaz\n"
-            "3\tDISMISSED\tgithub-actions[bot]\n"
-            "4\tCOMMENTED\tgithub-actions[bot]\n"
-            "5\tCHANGES_REQUESTED\tgithub-actions\n"
+        reviews = listing(
+            past_review(id=1, state="CHANGES_REQUESTED"),
+            past_review(id=2, state="CHANGES_REQUESTED", login="MattFaz"),
+            past_review(id=3, state="DISMISSED"),
+            past_review(id=4, state="COMMENTED"),
+            past_review(id=5, state="CHANGES_REQUESTED", login="github-actions"),
         )
 
         def answer(args, stdin):
