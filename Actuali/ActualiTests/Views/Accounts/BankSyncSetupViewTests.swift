@@ -26,6 +26,57 @@ struct BankSyncSetupViewTests {
         #expect(BankSyncSetupView.showsWalletRow(for: .authorized))
     }
 
+    // MARK: - Automatic sync interval (upstream's `bankSyncInterval.test.ts`)
+
+    private func parts(_ minutes: Int) -> String {
+        let parts = BankSyncSetupView.intervalParts(minutes: minutes)
+        return "\(parts.value) \(parts.unit)"
+    }
+
+    @Test func intervalPartsUseTheLargestUnitThatDividesEvenly() {
+        #expect(parts(30) == "30 minute")
+        #expect(parts(60) == "1 hour")
+        #expect(parts(360) == "6 hour")
+        #expect(parts(1440) == "1 day")
+        #expect(parts(4320) == "3 day")
+        #expect(parts(10080) == "1 week")
+        #expect(parts(20160) == "2 week")
+        // A larger unit that doesn't divide steps down, as far as minutes.
+        #expect(parts(10140) == "169 hour")
+        #expect(parts(1500) == "25 hour")
+        #expect(parts(90) == "90 minute")
+        #expect(parts(1450) == "1450 minute")
+    }
+
+    @Test func intervalPartsStartAtOneHourForAnythingThatIsntAnInterval() {
+        #expect(parts(0) == "1 hour")
+        #expect(parts(-5) == "1 hour")
+    }
+
+    @Test func intervalMinutesConvertEachUnit() {
+        #expect(BankSyncSetupView.intervalMinutes(value: 30, unit: .minute) == 30)
+        #expect(BankSyncSetupView.intervalMinutes(value: 6, unit: .hour) == 360)
+        #expect(BankSyncSetupView.intervalMinutes(value: 2, unit: .day) == 2880)
+        #expect(BankSyncSetupView.intervalMinutes(value: 3, unit: .week) == 30240)
+        // Less than one of the unit counts as one.
+        #expect(BankSyncSetupView.intervalMinutes(value: 0, unit: .day) == 1440)
+    }
+
+    /// Banks rate-limit refreshes, so upstream never stores less than 15 minutes.
+    @Test func intervalMinutesNeverGoBelowTheFloor() {
+        #expect(BankSyncSetupView.intervalMinutes(value: 1, unit: .minute) == 15)
+        #expect(BankSyncSetupView.intervalMinutes(value: 14, unit: .minute) == 15)
+        #expect(BankSyncSetupView.intervalMinutes(value: -3, unit: .minute) == 15)
+        #expect(BankSyncSetupView.intervalMinutes(value: 15, unit: .minute) == 15)
+    }
+
+    @Test func intervalPartsRoundTrip() {
+        for minutes in [15, 30, 60, 90, 360, 1440, 1450, 4320, 10080, 20160] {
+            let parts = BankSyncSetupView.intervalParts(minutes: minutes)
+            #expect(BankSyncSetupView.intervalMinutes(value: parts.value, unit: parts.unit) == minutes)
+        }
+    }
+
     // MARK: - BankAccountLinkView.linkableAccounts
 
     private func account(_ id: String, closed: Bool = false) -> Account {

@@ -1585,6 +1585,162 @@ struct BudgetStoreBankSyncTests {
         #expect(store.unreviewedTransactions.isEmpty)
     }
 
+    // MARK: - Automatic sync
+
+    private func oneDownload() -> String {
+        accountSet(transactions: """
+        {"id": "sf-1", "posted": \(Self.daysAgo(2)), "amount": "-12.00", "payee": "Corner Store"}
+        """)
+    }
+
+    /// The interval is upstream's synced preference, so the web app and every
+    /// device read the same value.
+    @Test func automaticSyncIntervalIsUpstreamsSyncedPreference() async throws {
+        let (database, url) = try await makeDatabase()
+        defer { cleanup(url) }
+        let store = try await makeStore(database: database, responseBody: oneDownload())
+
+        #expect(await store.bankSyncIntervalMinutes() == 0)
+        try await store.setBankSyncIntervalMinutes(90)
+
+        #expect(await store.bankSyncIntervalMinutes() == 90)
+        let stored = try row(path: url, sql: "SELECT value FROM preferences WHERE id = 'bank-sync-interval'")
+        #expect(stored?["value"] as String? == "90")
+    }
+
+    /// Another client wrote it, so nonsense must read as off, not crash.
+    @Test func anUnusableAutomaticSyncIntervalReadsAsOff() async throws {
+        let (database, url) = try await makeDatabase()
+        defer { cleanup(url) }
+        let store = try await makeStore(database: database, responseBody: oneDownload())
+
+        for value in ["not a number", "-60", "99999999999999"] {
+            try await database.dbQueueForTesting.write { db in
+                try db.execute(
+                    sql: "INSERT OR REPLACE INTO preferences (id, value) VALUES ('bank-sync-interval', ?)",
+                    arguments: [value]
+                )
+            }
+            #expect(await store.bankSyncIntervalMinutes() == 0)
+        }
+    }
+
+    @Test func automaticSyncDownloadsOnceDueAndNotAgainWithinTheInterval() async throws {
+        let (database, url) = try await makeDatabase()
+        defer { cleanup(url) }
+        let bridgeLog = RequestLog()
+        let store = try await makeStore(database: database, responseBody: oneDownload(), bridgeLog: bridgeLog)
+        try await store.setBankSyncIntervalMinutes(720)
+
+        let first = await store.autoSyncBanksIfDue(budgetSynced: true)
+        let requests = bridgeLog.paths.count
+        let second = await store.autoSyncBanksIfDue(budgetSynced: true)
+
+        #expect(!first.isEmpty)
+        #expect(requests > 0)
+        #expect(try rows(path: url, where: "financial_id = 'sf-1'").count == 1)
+        #expect(second.isEmpty)
+        #expect(bridgeLog.paths.count == requests)
+    }
+
+    @Test func automaticSyncIsOffUntilAnIntervalIsChosen() async throws {
+        let (database, url) = try await makeDatabase()
+        defer { cleanup(url) }
+        let bridgeLog = RequestLog()
+        let store = try await makeStore(database: database, responseBody: oneDownload(), bridgeLog: bridgeLog)
+
+        #expect(await store.autoSyncBanksIfDue(budgetSynced: true).isEmpty)
+        #expect(bridgeLog.paths.isEmpty)
+    }
+
+    /// Imports must reconcile against what other devices already imported,
+    /// so nothing downloads until the budget has synced, and being offline
+    /// doesn't use up the interval.
+    @Test func automaticSyncWaitsForTheBudgetToSync() async throws {
+        let (database, url) = try await makeDatabase()
+        defer { cleanup(url) }
+        let bridgeLog = RequestLog()
+        let store = try await makeStore(database: database, responseBody: oneDownload(), bridgeLog: bridgeLog)
+        try await store.setBankSyncIntervalMinutes(720)
+
+        // The test sync client has no server, so this refresh's budget sync fails.
+        await store.sync()
+        #expect(bridgeLog.paths.isEmpty)
+
+        let onceSynced = await store.autoSyncBanksIfDue(budgetSynced: true)
+        #expect(!onceSynced.isEmpty)
+    }
+
+    // MARK: Due check (upstream's `isAutomaticSyncDue` cases)
+
+    private static let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func minutesAgo(_ minutes: Double) -> Date {
+        Self.now.addingTimeInterval(-minutes * 60)
+    }
+
+    private func feed(
+        _ id: String = "acct", source: String = "simpleFin", lastSync: Date? = nil, closed: Bool = false
+    ) -> BankSyncAccount {
+        BankSyncAccount(
+            id: id, name: id, externalAccountId: "ext-\(id)", syncSource: source,
+            offBudget: false, closed: closed, lastSync: lastSync
+        )
+    }
+
+    private func isDue(_ accounts: [BankSyncAccount], interval: Int = 60, lastRun: Date? = nil) -> Bool {
+        BudgetStore.isAutomaticBankSyncDue(
+            now: Self.now, intervalMinutes: interval, lastAutomaticRun: lastRun, accounts: accounts
+        )
+    }
+
+    @Test func notDueWhenAutomaticSyncingIsOff() {
+        #expect(!isDue([feed()], interval: 0))
+    }
+
+    @Test func notDueWithoutAnAccountItCanRefresh() {
+        #expect(!isDue([]))
+        #expect(!isDue([feed(closed: true)]))
+        #expect(!isDue([feed(source: "financeKit")]))
+        #expect(!isDue([feed(source: "goCardless")]))
+    }
+
+    @Test func dueForEitherRefreshableProviderThatNeverSynced() {
+        #expect(isDue([feed()]))
+        #expect(isDue([feed(source: "enableBanking")]))
+    }
+
+    @Test func notDueWhenASyncHappenedWithinTheInterval() {
+        #expect(!isDue([feed(lastSync: minutesAgo(30))]))
+        #expect(!isDue([feed("a", lastSync: minutesAgo(1)), feed("b", lastSync: minutesAgo(30))]))
+    }
+
+    @Test func dueOnceTheLastSyncIsAsOldAsTheInterval() {
+        #expect(isDue([feed(lastSync: minutesAgo(60))]))
+    }
+
+    /// The oldest sync is the reference, so one fresh account can't hold back
+    /// another that is overdue or has never synced.
+    @Test func dueWhenAnyAccountIsOverdue() {
+        #expect(isDue([feed("recent", lastSync: minutesAgo(1)), feed("stale", lastSync: minutesAgo(120))]))
+        #expect(isDue([feed("recent", lastSync: minutesAgo(1)), feed("never")]))
+    }
+
+    /// Neither can ever be synced here, so an old `last_sync` on one must not
+    /// keep the sync due.
+    @Test func closedAndUnrefreshableAccountsDontForceASync() {
+        let recent = feed("recent", lastSync: minutesAgo(1))
+        #expect(!isDue([recent, feed("closed", lastSync: minutesAgo(300), closed: true)]))
+        #expect(!isDue([recent, feed("other", source: "goCardless", lastSync: minutesAgo(300))]))
+    }
+
+    /// A failed sync leaves `last_sync` alone, so only this device's last
+    /// attempt keeps a failing bank from being retried on every refresh.
+    @Test func notRetriedWithinTheIntervalAfterAnAttempt() {
+        #expect(!isDue([feed()], lastRun: minutesAgo(10)))
+        #expect(isDue([feed()], lastRun: minutesAgo(60)))
+    }
+
     // MARK: - Approve before importing
 
     /// A store on a budget id of its own: the queue persists per budget, and
