@@ -1,6 +1,7 @@
 import XCTest
 
-/// The ellipsis menu groups style, the Budget View sheet, and month actions.
+/// The ellipsis menu opens View Settings (style and display options) and the
+/// month note, and holds the month actions.
 final class BudgetOptionsMenuUITests: XCTestCase {
     @MainActor private func launchBudgetTab(_ app: XCUIApplication) {
         app.launchArguments = [
@@ -33,10 +34,10 @@ final class BudgetOptionsMenuUITests: XCTestCase {
 
     @MainActor private func openBudgetViewMenu(_ app: XCUIApplication) {
         app.buttons["Budget options"].tap()
-        let budgetView = app.buttons["Budget View"]
-        XCTAssertTrue(budgetView.waitForExistence(timeout: 5))
-        budgetView.tap()
-        XCTAssertTrue(app.navigationBars["Budget View"].waitForExistence(timeout: 5))
+        let viewSettings = app.buttons["View Settings"]
+        XCTAssertTrue(viewSettings.waitForExistence(timeout: 5))
+        viewSettings.tap()
+        XCTAssertTrue(app.navigationBars["View Settings"].waitForExistence(timeout: 5))
     }
 
     @MainActor private func closeBudgetViewSheet(_ app: XCUIApplication) {
@@ -71,25 +72,21 @@ final class BudgetOptionsMenuUITests: XCTestCase {
         }
     }
 
-    @MainActor private func openStyleMenu(_ app: XCUIApplication) {
-        app.buttons["Budget options"].tap()
-        XCTAssertTrue(app.buttons["Clean"].waitForExistence(timeout: 5))
-    }
-
     @MainActor
-    func testEllipsisOffersStyleChoicesActionsSubmenuAndNoteAction() {
+    func testEllipsisOffersViewSettingsActionsSubmenuAndNoteAction() {
         let app = XCUIApplication()
         launchBudgetTab(app)
 
         let optionsMenu = app.buttons["Budget options"]
         XCTAssertTrue(optionsMenu.waitForExistence(timeout: 10))
         optionsMenu.tap()
-        for item in ["Clean", "Compact", "Budget View", "Actions"] {
+        for item in ["View Settings", "Actions"] {
             XCTAssertTrue(app.buttons[item].waitForExistence(timeout: 5),
                           "the ellipsis menu should offer '\(item)'")
         }
-        XCTAssertFalse(app.buttons["Style"].exists, "style choices sit directly in the menu, not in a submenu")
-        XCTAssertFalse(app.buttons["Show Overview"].exists, "display options should be inside Budget View")
+        XCTAssertFalse(app.buttons["Style"].exists, "style should be inside View Settings")
+        XCTAssertFalse(app.buttons["Clean"].exists, "style should be inside View Settings")
+        XCTAssertFalse(app.buttons["Show Overview"].exists, "display options should be inside View Settings")
         XCTAssertFalse(app.buttons["Hidden Categories"].exists,
                        "Hidden Categories belongs to the Actuali logo menu")
         XCTAssertFalse(app.buttons["New Category"].exists)
@@ -105,6 +102,8 @@ final class BudgetOptionsMenuUITests: XCTestCase {
         let app = XCUIApplication()
         launchBudgetTab(app)
         openBudgetViewMenu(app)
+        XCTAssertTrue(app.buttons["budgetView.style"].waitForExistence(timeout: 5),
+                      "the Style dropdown should lead the sheet")
 
         let expectations: [(String, String, Bool, Bool)] = [
             ("Show Overview", "budgetView.showOverview", true, true),
@@ -248,9 +247,9 @@ final class BudgetOptionsMenuUITests: XCTestCase {
         launchBudgetTab(app)
         openBudgetViewMenu(app)
 
-        let navigationBar = app.navigationBars["Budget View"]
+        let navigationBar = app.navigationBars["View Settings"]
         XCTAssertTrue(navigationBar.waitForExistence(timeout: 5),
-                      "Budget View options should open as one sheet")
+                      "View Settings should open as one sheet")
 
         let pickerIds = ["unassigned", "funded", "spending", "spent", "overspent"]
         for stateId in pickerIds {
@@ -295,11 +294,8 @@ final class BudgetOptionsMenuUITests: XCTestCase {
         let app = XCUIApplication()
         launchBudgetTab(app)
 
-        openStyleMenu(app)
-        XCTAssertTrue(app.buttons["Compact"].exists)
-        app.buttons["Compact"].tap()
-
         openBudgetViewMenu(app)
+        chooseBudgetStyle("Compact", in: app)
         let spent = budgetViewToggle(app, "budgetView.showCompactSpentColumn")
         XCTAssertTrue(spent.isEnabled)
         XCTAssertFalse(isOn(spent), "launch argument seeds Show Spent off")
@@ -309,9 +305,8 @@ final class BudgetOptionsMenuUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Progress Indicators"].exists)
         closeBudgetViewSheet(app)
 
-        openStyleMenu(app)
-        app.buttons["Clean"].tap()
         openBudgetViewMenu(app)
+        chooseBudgetStyle("Clean", in: app)
         let cleanOverview = budgetViewToggle(app, "budgetView.showOverview")
         XCTAssertTrue(isOn(cleanOverview))
         let cleanSpent = budgetViewToggle(app, "budgetView.showCompactSpentColumn")
@@ -327,8 +322,9 @@ final class BudgetOptionsMenuUITests: XCTestCase {
         let app = XCUIApplication()
         launchBudgetTab(app)
 
-        openStyleMenu(app)
-        app.buttons["Compact"].tap()
+        openBudgetViewMenu(app)
+        chooseBudgetStyle("Compact", in: app)
+        closeBudgetViewSheet(app)
 
         let headerWithTotals = app.buttons.matching(
             NSPredicate(format: "label BEGINSWITH 'Essentials, expanded, budgeted '")
@@ -396,16 +392,14 @@ final class BudgetOptionsMenuUITests: XCTestCase {
         XCTAssertTrue(closeSummary.waitForExistence(timeout: 5), "the row opens the budget summary")
         closeSummary.tap()
 
-        openStyleMenu(app)
-        app.buttons["Compact"].tap()
         openBudgetViewMenu(app)
+        chooseBudgetStyle("Compact", in: app)
         let compactOverview = budgetViewToggle(app, "budgetView.showOverview")
         XCTAssertTrue(isOn(compactOverview), "Show Overview defaults on for Compact")
         closeBudgetViewSheet(app)
-        openStyleMenu(app)
-        app.buttons["Clean"].tap()
 
         openBudgetViewMenu(app)
+        chooseBudgetStyle("Clean", in: app)
         let cleanOverview = budgetViewToggle(app, "budgetView.showOverview")
         XCTAssertFalse(isOn(cleanOverview), "Clean's hidden overview preference survives style changes")
         tapSwitch(cleanOverview)

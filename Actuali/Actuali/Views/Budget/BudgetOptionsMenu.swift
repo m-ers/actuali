@@ -27,7 +27,9 @@ enum BudgetCategoryFilter: String, CaseIterable, Identifiable {
     }
 }
 
-/// The ellipsis menu groups display preferences and budget actions.
+/// The ellipsis menu opens the view settings and month note sheets and holds
+/// the budget actions. Style lives in View Settings, beside the toggles that
+/// depend on it, so nothing here changes the view in place.
 ///
 /// Every top-level row carries an icon: iOS 26 draws menu icons on the
 /// leading edge, so a row without one starts out of line with the rest.
@@ -49,19 +51,11 @@ struct BudgetOptionsMenu: View {
 
     var body: some View {
         Menu {
-            Picker("Style", selection: $budgetStore.budgetDisplayStyle) {
-                Label("Clean", systemImage: "list.bullet.rectangle")
-                    .tag(BudgetDisplayStyle.clean)
-                Label("Compact", systemImage: "list.bullet")
-                    .tag(BudgetDisplayStyle.compact)
-            }
-            .pickerStyle(.inline)
-
-            // Both open a sheet, so they share a section apart from the
-            // in-place style choice above and the Actions submenu below.
+            // Both open a sheet, so a separator keeps them apart from the
+            // Actions submenu.
             Section {
                 Button(action: onEditBudgetViewOptions) {
-                    Label("Budget View", systemImage: "wallet.bifold")
+                    Label("View Settings", systemImage: "slider.horizontal.3")
                 }
                 .accessibilityIdentifier("budgetOptions.budgetView")
 

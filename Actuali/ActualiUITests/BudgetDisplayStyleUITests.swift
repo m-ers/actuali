@@ -46,7 +46,7 @@ final class BudgetDisplayStyleUITests: XCTestCase {
     }
 
     @MainActor
-    func testOptionsMenuTogglesLayoutLive() {
+    func testViewSettingsSwitchesLayoutLive() {
         let app = XCUIApplication()
         // Seed clean explicitly: argument-domain values are volatile (the
         // init write-back was removed in actios-96wa), so this can't leak
@@ -63,23 +63,23 @@ final class BudgetDisplayStyleUITests: XCTestCase {
         XCTAssertTrue(budgetedCaption(in: app).waitForExistence(timeout: 10),
                       "starts in the clean layout")
 
-        let optionsMenu = app.buttons["Budget options"]
-        XCTAssertTrue(optionsMenu.waitForExistence(timeout: 10),
-                      "the budget toolbar should offer the options menu")
-        optionsMenu.tap()
-        app.buttons["Compact"].tap()
+        openBudgetViewMenu(in: app)
+        chooseBudgetStyle("Compact", in: app)
+        app.buttons["budgetView.done"].tap()
         XCTAssertTrue(
             app.descendants(matching: .any)["compactBudgetOverview"]
                 .waitForExistence(timeout: 5),
             "switching to Compact replaces the Clean presentation live"
         )
 
-        optionsMenu.tap()
-        // Wait for the menu before asserting an option is absent, so the
+        openBudgetViewMenu(in: app)
+        app.buttons["budgetView.style"].tap()
+        // Wait for the dropdown before asserting an option is absent, so the
         // check cannot pass on an empty snapshot.
         XCTAssertTrue(app.buttons["Clean"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Detailed"].exists)
         app.buttons["Clean"].tap()
+        app.buttons["budgetView.done"].tap()
         XCTAssertTrue(budgetedCaption(in: app).waitForExistence(timeout: 5),
                       "toggling back restores the clean rows")
     }

@@ -10,6 +10,16 @@ struct BudgetViewSheet: View {
         NavigationStack {
             Form {
                 Section {
+                    // First, so the toggles it greys out (Show Spent, Group
+                    // Totals) sit right below it.
+                    Picker(selection: $budgetStore.budgetDisplayStyle) {
+                        Text("Clean").tag(BudgetDisplayStyle.clean)
+                        Text("Compact").tag(BudgetDisplayStyle.compact)
+                    } label: {
+                        Label("Style", systemImage: "paintbrush")
+                    }
+                    .pickerStyle(.menu)
+                    .accessibilityIdentifier("budgetView.style")
                     Toggle(isOn: budgetStore.budgetDisplayStyle == .clean
                         ? $budgetStore.showCleanBudgetOverview
                         : $budgetStore.showCompactBudgetOverview) {
@@ -110,7 +120,7 @@ struct BudgetViewSheet: View {
                 }
             }
             .readableWidth()
-            .navigationTitle(String(localized: "Budget View"))
+            .navigationTitle(String(localized: "View Settings"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

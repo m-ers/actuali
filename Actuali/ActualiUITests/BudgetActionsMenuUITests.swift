@@ -145,7 +145,7 @@ final class BudgetActionsMenuUITests: XCTestCase {
         let optionsMenu = app.buttons["Budget options"]
         XCTAssertTrue(optionsMenu.waitForExistence(timeout: 10))
         optionsMenu.tap()
-        for item in ["Budget View", "Actions"] {
+        for item in ["View Settings", "Actions"] {
             XCTAssertTrue(app.buttons[item].waitForExistence(timeout: 5),
                           "the ellipsis should offer '\(item)'")
         }

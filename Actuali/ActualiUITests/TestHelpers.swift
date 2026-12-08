@@ -17,7 +17,7 @@ extension XCTestCase {
         XCTFail("Control did not update after tapping \(control.label)")
     }
 
-    /// Open the Budget View submenu from the Budget tab's ellipsis menu.
+    /// Open the View Settings sheet from the Budget tab's ellipsis menu.
     @MainActor
     func openBudgetViewMenu(in app: XCUIApplication) {
         app.tabBars.buttons["Budget"].tap()
@@ -27,10 +27,23 @@ extension XCTestCase {
                       "the Budget tab should show its options menu")
         optionsMenu.tap()
 
-        let budgetViewMenu = app.buttons["Budget View"]
-        XCTAssertTrue(budgetViewMenu.waitForExistence(timeout: 5),
-                      "the Budget View submenu should be available")
-        budgetViewMenu.tap()
+        let viewSettings = app.buttons["View Settings"]
+        XCTAssertTrue(viewSettings.waitForExistence(timeout: 5),
+                      "the ellipsis menu should offer View Settings")
+        viewSettings.tap()
+    }
+
+    /// Pick a budget style from the dropdown at the top of the open View
+    /// Settings sheet. Call it before scrolling the sheet, while the
+    /// dropdown is still on screen.
+    @MainActor
+    func chooseBudgetStyle(_ style: String, in app: XCUIApplication) {
+        let picker = app.buttons["budgetView.style"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 5), "View Settings should lead with the Style dropdown")
+        picker.tap()
+        let option = app.buttons[style]
+        XCTAssertTrue(option.waitForExistence(timeout: 5), "the Style dropdown should offer \(style)")
+        option.tap()
     }
 
     /// Tap a status chip in the Budget tab's check-in strip.
