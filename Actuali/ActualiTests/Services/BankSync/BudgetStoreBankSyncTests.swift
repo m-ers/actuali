@@ -46,7 +46,7 @@ struct BudgetStoreBankSyncTests {
     /// The message choice for linked accounts this app can't refresh: only
     /// kick in when nothing supported is linked, name GoCardless when it's
     /// the sole source, and stay generic for anything else upstream writes
-    /// (pluggyai, akahu, enableBanking, or a source from the future).
+    /// (pluggyai, akahu, or a source from the future).
     @Test func unsupportedSourceMessageExplainsOnlyUnrefreshableProviders() {
         func account(source: String) -> BankSyncAccount {
             BankSyncAccount(
@@ -176,10 +176,6 @@ struct BudgetStoreBankSyncTests {
         accountId: String = Self.accountId
     ) async throws -> (BudgetDatabase, URL) {
         try await makeTestDatabase(TestSchema.core + [TestSchema.preferences, TestSchema.rules, """
-        CREATE TABLE banks (
-            id TEXT PRIMARY KEY, bank_id TEXT, name TEXT, tombstone INTEGER DEFAULT 0
-        )
-        """, """
         INSERT INTO accounts (id, name, type, offbudget, closed, tombstone, sort_order,
                               account_id, account_sync_source)
         VALUES ('\(accountId)', 'Checking', 'checking', 0, 0, 0, 1, '\(Self.externalAccountId)', 'simpleFin')
@@ -436,6 +432,26 @@ struct BudgetStoreBankSyncTests {
         #expect(opening.count == 1)
         #expect(opening[0]["amount"] == 14545)
         #expect(opening[0]["date"] == Self.expectedDay(5))
+    }
+
+    /// #893: upstream rules lowercase a transaction's payee before comparing it
+    /// with the id a rule stores, so an uppercase payee id never matches.
+    @Test func firstSyncCreatesPayeesWithLowercaseIds() async throws {
+        let (database, url) = try await makeDatabase()
+        defer { cleanup(url) }
+        let store = try await makeStore(database: database, responseBody: accountSet(transactions: """
+        {"id": "sf-1", "posted": \(Self.daysAgo(5)), "amount": "-33.45",
+         "payee": "Blue Bottle", "description": "BLUE BOTTLE COFFEE"}
+        """))
+
+        _ = try await store.syncBankAccounts()
+
+        let queue = try DatabaseQueue(path: url.path)
+        let ids = try await queue.read { db in
+            try String.fetchAll(db, sql: "SELECT id FROM payees WHERE name IN ('Blue Bottle', 'Starting Balance')")
+        }
+        #expect(ids.count == 2)
+        #expect(ids == ids.map { $0.lowercased() })
     }
 
     @Test func disabledImportPendingSkipsPendingUntilTheyPost() async throws {

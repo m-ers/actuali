@@ -52,6 +52,7 @@ enum TopBoxLayout {
 }
 
 struct BudgetView: View {
+    nonisolated static let uncategorizedFill = UIColor.systemBackground
     nonisolated static let incomeGroupCollapseID = "__income_group__"
 
     /// IDs controlled by Expand/Collapse All for the budget currently shown.
@@ -95,14 +96,13 @@ struct BudgetView: View {
     // Not observed here: see DockObserver.
     @State private var dock = CompactDockTracker()
 
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.isWideLayout) private var isWideLayout
 
     /// Category details present as an inspector column beside the table in a
     /// wide window, and as the usual sheet everywhere else. Same gate as
     /// AccountsListView's split layout.
     private var usesInspector: Bool {
-        horizontalSizeClass == .regular && isWideLayout
+        isWideLayout
     }
 
     /// Comma-joined group ids the user has collapsed, PWA-style. Stored as a
@@ -685,11 +685,16 @@ struct BudgetView: View {
     /// budget month has loaded. Extracted from `body` so the whole screen
     /// stays within the compiler's type-check budget.
     private func loadedBudgetContent(_ budget: BudgetMonth) -> some View {
-        VStack(spacing: 0) {
+        let backdrop = Color(isCompact ? CompactBudgetCard.backdrop : .systemGroupedBackground)
+        // The Compact backdrop is white in light mode, so surfaces that sit
+        // directly on it take the card fill to stay visible.
+        let headerFill = Color(isCompact ? CompactBudgetCard.fill : .secondarySystemGroupedBackground)
+        return VStack(spacing: 0) {
             if budgetStore.showBudgetCheckInStrip {
                 BudgetCheckInStrip(
                     budget: budget,
-                    selection: $categoryFilter
+                    selection: $categoryFilter,
+                    unselectedFill: headerFill
                 )
                 // Since GH #546 the strip is the top surface whenever it's
                 // shown, so it carries the standardized top gutter (GH #542).
@@ -721,12 +726,10 @@ struct BudgetView: View {
                     .padding(.horizontal, 16)
                     .padding(.vertical, 12)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        Color(isCompact ? .systemBackground : .secondarySystemGroupedBackground),
-                        in: uncategorizedShape
-                    )
+                    .background(Color(BudgetView.uncategorizedFill), in: uncategorizedShape)
                 }
                 .accessibilityIdentifier("budgetUncategorized")
+                .transition(.opacity)
                 // With the strip hidden, clean style makes the bar the top
                 // surface, so it carries the standardized top gutter (GH #542);
                 // the summary's own padding supplies the gap below it. Compact
@@ -777,7 +780,7 @@ struct BudgetView: View {
                     isCompact ? 0 : sideMargin
                 )
                 .padding(.vertical, isCompact ? 0 : TopBoxLayout.verticalContentMargin)
-                .background(Color(.systemGroupedBackground).ignoresSafeArea())
+                .background(backdrop.ignoresSafeArea())
             } else if !isCompact, budget.toBudget != nil {
                 // With the Clean overview hidden, what's left to budget stays
                 // in view as a single filled row, as in Actua's plan view.
@@ -802,11 +805,14 @@ struct BudgetView: View {
                         }
                 )
         }
+        // The uncategorized bar comes and goes with a sync or the last
+        // transaction categorized; unanimated, the table jumped under it.
+        .animation(AppAnimation.appearance, value: budgetStore.uncategorizedCount > 0)
         // The budget table is a fixed grid of narrow amount columns;
         // stretched to iPad width it becomes a category name and its numbers
         // separated by a foot of nothing.
-        .readableWidth()
-        .background(Color(.systemGroupedBackground).ignoresSafeArea())
+        .readableWidth(background: backdrop)
+        .background(backdrop.ignoresSafeArea())
     }
 
     /// The scrolling budget table: a pinned-header ScrollView in Clean style
@@ -1336,6 +1342,7 @@ private struct TwoLineName: View {
 struct BudgetCheckInStrip: View {
     let budget: BudgetMonth
     @Binding var selection: BudgetCategoryFilter
+    let unselectedFill: Color
     @Environment(\.locale) private var locale
 
     var body: some View {
@@ -1350,7 +1357,7 @@ struct BudgetCheckInStrip: View {
                             isTrackingBudget: budget.isTrackingBudget,
                             locale: locale
                         ))
-                        .filterChip(isSelected: selection == filter)
+                        .filterChip(isSelected: selection == filter, unselectedFill: unselectedFill)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(ReportStrings.format("Show %@ categories", filter.title(
@@ -1428,6 +1435,7 @@ struct CleanCategoryBudgetRow: View {
                         }
                         Text(category.categoryName)
                             .font(.body)
+                            .lineLimit(2)
                     }
                 }
                 .buttonStyle(.plain)
@@ -1440,7 +1448,11 @@ struct CleanCategoryBudgetRow: View {
                 } label: {
                     Text(budgetStore.displayBalance(category.available))
                         .foregroundColor(balanceTint)
+                        .lineLimit(1)
                 }
+                // The figure keeps its width and the name gives way: a
+                // balance growing a digit must not break onto two lines.
+                .layoutPriority(1)
                 .buttonStyle(.borderless)
                 .disabled(category.available == 0)
                 .accessibilityLabel(BudgetCategoryAccessibility.balanceAction(
@@ -1481,9 +1493,12 @@ struct CleanCategoryBudgetRow: View {
                         // read as spending (GH #102).
                         Text("Spent: \(budgetStore.displaySpentCaption(category.spent))")
                             .font(.caption)
-                            .foregroundStyle(category.spent > 0
-                                ? AnyShapeStyle(Color.green)
-                                : AnyShapeStyle(.secondary))
+                            .foregroundStyle(amountSignalColor(
+                                .green,
+                                when: category.spent > 0,
+                                otherwise: .secondary,
+                                isMasked: budgetStore.hideBalances
+                            ))
                         Image(systemName: "list.bullet")
                             .font(.caption2)
                             .foregroundStyle(.tint)
@@ -1520,7 +1535,11 @@ struct CleanCategoryBudgetRow: View {
     }
 
     private var balanceTint: Color {
-        balanceColor(category, goalsEnabled: budgetStore.goalTemplatesEnabled, zero: .green)
+        balanceColor(
+            category,
+            goalsEnabled: budgetStore.goalTemplatesEnabled,
+            isMasked: budgetStore.hideBalances
+        )
     }
 }
 
@@ -1602,15 +1621,51 @@ struct CategoryRowContextMenu: ViewModifier {
 /// Balance color with goal awareness — port of the web's
 /// `makeBalanceAmountStyle`: negative is always red; with goal templates
 /// enabled and a goal on the row, orange marks an underfunded goal and green
-/// a funded one; otherwise the caller's zero-balance color applies.
-func balanceColor(_ category: CategoryBudget, goalsEnabled: Bool, zero: Color) -> Color {
+/// a funded one; otherwise exactly zero is gray, as the web's
+/// `makeAmountGrey` makes it, and money left is green. Both Budget styles
+/// use it as is, so an empty category reads the same in each (GH #909).
+/// A masked amount stays neutral, so with Hide Balances on the Available
+/// amount and its rollover arrow don't give the balance away. The rest of
+/// the row (the status dot and progress bar) still shows the status, which
+/// GH #913 left open: it shows a status rather than an amount.
+func balanceColor(_ category: CategoryBudget, goalsEnabled: Bool, isMasked: Bool) -> Color {
+    balanceTone(category, goalsEnabled: goalsEnabled).color(hidden: isMasked)
+}
+
+/// What `balanceColor` shows, as a tone rather than a color, so the widgets
+/// can be sent the same answer and follow the Budget tab.
+func balanceTone(_ category: CategoryBudget, goalsEnabled: Bool) -> CategoryBalanceTone {
     if category.isOverspent {
-        return .red
+        return .overspent
     }
     if goalsEnabled, category.goal != nil {
-        return category.isGoalUnderfunded ? .orange : .green
+        return category.isGoalUnderfunded ? .warning : .positive
     }
-    return category.available == 0 ? zero : .green
+    return CategoryBalanceTone(available: category.available)
+}
+
+/// To Budget and the tracking budget's Saved / Projected: red below zero,
+/// green otherwise. Neutral with Hide Balances on, so the color can't give
+/// away the sign the mask hides (GH #913).
+func budgetResultColor(_ amount: Int, isMasked: Bool) -> Color {
+    if isMasked {
+        return .primary
+    }
+    return amount < 0 ? .red : .green
+}
+
+/// Whether To Budget is labelled "Overbudgeted": below zero, unless balances
+/// are hidden, where the label must not give the sign away either (GH #913).
+func showsOverbudgeted(_ toBudget: Int, isMasked: Bool) -> Bool {
+    toBudget < 0 && !isMasked
+}
+
+/// `signal` where the color tells something about an amount (red below zero,
+/// gray at zero, green for an inflow), `neutral` otherwise. Always `neutral`
+/// with Hide Balances on, so the color can't give away what the mask hides
+/// (GH #913).
+func amountSignalColor(_ signal: Color, when signals: Bool, otherwise neutral: Color, isMasked: Bool) -> Color {
+    signals && !isMasked ? signal : neutral
 }
 
 extension View {
@@ -1693,7 +1748,7 @@ struct CleanBudgetSummary: View {
                         label: "To Budget",
                         value: budgetStore.displayBalance(toBudget),
                         budget: budget,
-                        valueColor: toBudget >= 0 ? .green : .red,
+                        valueColor: budgetResultColor(toBudget, isMasked: budgetStore.hideBalances),
                         alignment: .trailing
                     )
                 } else {
@@ -1704,7 +1759,7 @@ struct CleanBudgetSummary: View {
                     SummaryStat(
                         label: trackingSavingsLabel(budget),
                         value: budgetStore.displayBalance(value),
-                        valueColor: value >= 0 ? .green : .red,
+                        valueColor: budgetResultColor(value, isMasked: budgetStore.hideBalances),
                         alignment: .trailing
                     )
                 }
@@ -1726,7 +1781,7 @@ struct ReadyToBudgetRow: View {
 
     var body: some View {
         let amount = budget.toBudget ?? 0
-        let label = amount < 0
+        let label = showsOverbudgeted(amount, isMasked: budgetStore.hideBalances)
             ? String(localized: "Overbudgeted", locale: locale)
             : String(localized: "Ready to Budget", locale: locale)
         let value = budgetStore.displayBalance(amount)
@@ -1742,7 +1797,7 @@ struct ReadyToBudgetRow: View {
                 Spacer(minLength: 8)
                 Text(value)
                     .font(.title3.weight(.semibold))
-                    .foregroundStyle(amount < 0 ? Color.red : Color.green)
+                    .foregroundStyle(budgetResultColor(amount, isMasked: budgetStore.hideBalances))
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                     .animatedAmount(value)
@@ -1780,7 +1835,7 @@ struct SummaryStat: View {
 
     private var displayedLabel: String {
         guard let toBudget = budget?.toBudget else { return label }
-        return toBudget < 0
+        return showsOverbudgeted(toBudget, isMasked: budgetStore.hideBalances)
             ? String(localized: "Overbudgeted", locale: locale)
             : String(localized: "To Budget", locale: locale)
     }
@@ -1888,7 +1943,7 @@ struct BudgetGroupHeader: View {
             } else if let balanceTotal {
                 Text(budgetStore.displayBalance(balanceTotal))
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(balanceTotal < 0 ? Color.red : Color.secondary)
+                    .foregroundStyle(amountSignalColor(.red, when: balanceTotal < 0, otherwise: .secondary, isMasked: budgetStore.hideBalances))
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
             }
@@ -1960,7 +2015,7 @@ struct IncomeCategoryRow: View {
 
                 Button { onShowTransactions(income, income.month) } label: {
                     Text(budgetStore.displayBalance(income.received))
-                        .foregroundColor(income.received > 0 ? .green : .secondary)
+                        .foregroundColor(amountSignalColor(.green, when: income.received > 0, otherwise: .secondary, isMasked: budgetStore.hideBalances))
                 }
                 .buttonStyle(.borderless)
                 .accessibilityLabel(BudgetCategoryAccessibility.monthTransactions(
@@ -2189,6 +2244,10 @@ struct CategoryBudgetDetailSheet: View {
                     .disabled(isSavingName || trimmedName.isEmpty)
                 }
             }
+            // The note and the history load after the sheet is up; their
+            // rows ease in instead of knocking the sections below them down.
+            .animation(AppAnimation.appearance, value: note.supported)
+            .animation(AppAnimation.appearance, value: history.count)
             .task { await reloadSupportingDetails() }
             .sheet(isPresented: $editingNote, onDismiss: {
                 Task { note = await budgetStore.fetchNote(id: category.categoryId) }
