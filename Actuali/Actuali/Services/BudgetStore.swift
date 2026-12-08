@@ -474,13 +474,6 @@ final class BudgetStore: ObservableObject {
         didSet { UserDefaults.standard.set(stagesBankImports, forKey: "bankSyncStagesImports") }
     }
 
-    /// Whether pull-to-refresh also downloads SimpleFIN accounts (GH #930).
-    /// Off unless chosen: Wallet's refresh reads this device, but each
-    /// SimpleFIN download counts against the bridge's rate limit.
-    @Published var syncsBanksOnRefresh = UserDefaults.standard.bool(forKey: "bankSyncOnRefresh") {
-        didSet { UserDefaults.standard.set(syncsBanksOnRefresh, forKey: "bankSyncOnRefresh") }
-    }
-
     /// Downloaded transactions waiting for approval. Local to the device and
     /// budget: nothing here is in the budget until it is approved.
     @Published private(set) var stagedBankTransactions: [StagedBankTransaction] = [] {
@@ -2084,7 +2077,6 @@ final class BudgetStore: ObservableObject {
         // Not the simulator's saved setting: someone trying the toggle there
         // would otherwise hold back every import the suite expects.
         _stagesBankImports = Published(initialValue: false)
-        _syncsBanksOnRefresh = Published(initialValue: false)
         self.database = database
         self.syncClient = syncClient
         subscribeToSyncState()
@@ -5178,10 +5170,9 @@ final class BudgetStore: ObservableObject {
     /// Import new Wallet transactions without a button press. Runs where a
     /// refresh already happens — foregrounding, pull-to-refresh, background —
     /// and only for FinanceKit accounts: their reads are local and free, while
-    /// SimpleFIN downloads stay behind an explicit sync or the opt-in
-    /// `syncsBanksOnRefresh`. Quiet on purpose: no summary alert for a sync
-    /// nobody asked for, and a device that can't serve the feed skips; a
-    /// manual sync still reports problems.
+    /// SimpleFIN downloads stay behind an explicit sync. Quiet on purpose: no
+    /// summary alert for a sync nobody asked for, and a device that can't
+    /// serve the feed skips; a manual sync still reports problems.
     @discardableResult
     func autoSyncAppleWalletAccounts() async -> [Transaction] {
         let walletIds = bankSyncAccounts
@@ -8089,12 +8080,6 @@ final class BudgetStore: ObservableObject {
             // Pull-to-refresh doubles as the Wallet feed's refresh.
             let walletTransactions = await autoSyncAppleWalletAccounts()
             await notifyAboutSyncedTransactions(additional: walletTransactions)
-            // SimpleFIN only, so an unrefreshable provider's link doesn't
-            // raise an alert on every pull. An empty list would mean all.
-            let simpleFinIds = bankSyncAccounts.filter { $0.source == .simpleFin && !$0.closed }.map(\.id)
-            if syncsBanksOnRefresh, !simpleFinIds.isEmpty {
-                await runBankSync(accountIds: simpleFinIds)
-            }
         }
         await work.value
     }

@@ -39,12 +39,6 @@ struct BankSyncSetupView: View {
             } footer: {
                 Text(String(localized: "New transactions from a bank sync wait in Review until you approve them. Matches to transactions you already have still apply right away."))
             }
-            Section {
-                Toggle(String(localized: "Sync on Pull to Refresh"), isOn: $budgetStore.syncsBanksOnRefresh)
-                    .accessibilityIdentifier("bankSync.syncOnRefresh")
-            } footer: {
-                Text(String(localized: "Pulling down to refresh also syncs accounts linked through SimpleFIN. SimpleFIN limits how often accounts can be synced."))
-            }
             importStartSection
         }
         .navigationTitle("Bank Sync")
