@@ -1569,6 +1569,67 @@ struct BudgetStoreBankSyncTests {
         #expect(store.unreviewedTransactions.isEmpty)
     }
 
+    // MARK: - Pull to refresh
+
+    private func oneDownload() -> String {
+        accountSet(transactions: """
+        {"id": "sf-1", "posted": \(Self.daysAgo(2)), "amount": "-12.00", "payee": "Corner Store"}
+        """)
+    }
+
+    /// Each SimpleFIN download counts against the bridge's rate limit, so a
+    /// pull leaves it alone unless the setting asks otherwise (GH #930).
+    @Test func pullToRefreshLeavesSimpleFINAloneByDefault() async throws {
+        let (database, url) = try await makeDatabase()
+        defer { cleanup(url) }
+        let bridgeLog = RequestLog()
+        let store = try await makeStore(database: database, responseBody: oneDownload(), bridgeLog: bridgeLog)
+
+        await store.sync()
+
+        #expect(bridgeLog.paths.isEmpty)
+        #expect(try rows(path: url, where: "financial_id IS NOT NULL").isEmpty)
+    }
+
+    @Test func pullToRefreshSyncsSimpleFINWhenChosen() async throws {
+        let (database, url) = try await makeDatabase()
+        defer { cleanup(url) }
+        let store = try await makeStore(database: database, responseBody: oneDownload())
+        store.syncsBanksOnRefresh = true
+        defer { UserDefaults.standard.removeObject(forKey: "bankSyncOnRefresh") }
+
+        await store.sync()
+
+        #expect(try rows(path: url, where: "financial_id = 'sf-1'").count == 1)
+        // Reported the way the menu's sync is: a clean run is a toast.
+        #expect(store.bankSyncNotice != nil)
+        #expect(store.bankSyncSummary == nil)
+    }
+
+    /// Only SimpleFIN links are pulled, so a link Actuali can't refresh yet
+    /// doesn't raise an alert on every pull.
+    @Test func pullToRefreshStaysQuietAboutUnrefreshableLinks() async throws {
+        let (database, url) = try await makeDatabase()
+        defer { cleanup(url) }
+        let bridgeLog = RequestLog()
+        let store = try await makeStore(database: database, responseBody: oneDownload(), bridgeLog: bridgeLog)
+        let accountId = Self.accountId
+        try await database.dbQueueForTesting.write { db in
+            try db.execute(
+                sql: "UPDATE accounts SET account_sync_source = 'goCardless' WHERE id = ?",
+                arguments: [accountId]
+            )
+        }
+        await store.loadBankSyncAccounts()
+        store.syncsBanksOnRefresh = true
+        defer { UserDefaults.standard.removeObject(forKey: "bankSyncOnRefresh") }
+
+        await store.sync()
+
+        #expect(bridgeLog.paths.isEmpty)
+        #expect(store.bankSyncSummary == nil)
+    }
+
     // MARK: - Approve before importing
 
     /// A store on a budget id of its own: the queue persists per budget, and
