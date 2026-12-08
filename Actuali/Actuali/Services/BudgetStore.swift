@@ -6162,10 +6162,12 @@ final class BudgetStore: ObservableObject {
     }
 
     /// Upstream's automatic bank sync, run where someone is using the app:
-    /// foregrounding and pull-to-refresh. Never in the background: Enable
-    /// Banking tells the bank the person is present by their device's
-    /// address, and banks cap requests made without them. Quiet like the
-    /// Wallet feed's; a problem shows on its account's sync status.
+    /// foregrounding and pull-to-refresh, as upstream runs only while Actual
+    /// is open. Never from background refresh: the server would still forward
+    /// this device's address, telling an Enable Banking bank the person is
+    /// present when they aren't, and iOS's short window can end mid-download.
+    /// Quiet like the Wallet feed's; a problem shows on its account's sync
+    /// status.
     /// - Parameter budgetSynced: whether the budget sync just before this
     ///   succeeded. Upstream downloads only after one, so imports reconcile
     ///   against what other devices already imported. Offline doesn't count
