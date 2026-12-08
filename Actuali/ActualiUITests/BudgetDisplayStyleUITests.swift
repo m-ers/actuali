@@ -67,7 +67,6 @@ final class BudgetDisplayStyleUITests: XCTestCase {
         XCTAssertTrue(optionsMenu.waitForExistence(timeout: 10),
                       "the budget toolbar should offer the options menu")
         optionsMenu.tap()
-        app.buttons["Style"].tap()
         app.buttons["Compact"].tap()
         XCTAssertTrue(
             app.descendants(matching: .any)["compactBudgetOverview"]
@@ -76,8 +75,7 @@ final class BudgetDisplayStyleUITests: XCTestCase {
         )
 
         optionsMenu.tap()
-        app.buttons["Style"].tap()
-        // Wait for the submenu before asserting an option is absent, so the
+        // Wait for the menu before asserting an option is absent, so the
         // check cannot pass on an empty snapshot.
         XCTAssertTrue(app.buttons["Clean"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Detailed"].exists)

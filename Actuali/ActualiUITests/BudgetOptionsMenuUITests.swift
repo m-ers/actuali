@@ -73,22 +73,22 @@ final class BudgetOptionsMenuUITests: XCTestCase {
 
     @MainActor private func openStyleMenu(_ app: XCUIApplication) {
         app.buttons["Budget options"].tap()
-        app.buttons["Style"].tap()
+        XCTAssertTrue(app.buttons["Clean"].waitForExistence(timeout: 5))
     }
 
     @MainActor
-    func testEllipsisOffersThreeSubmenusAndNoteAction() {
+    func testEllipsisOffersStyleChoicesActionsSubmenuAndNoteAction() {
         let app = XCUIApplication()
         launchBudgetTab(app)
 
         let optionsMenu = app.buttons["Budget options"]
         XCTAssertTrue(optionsMenu.waitForExistence(timeout: 10))
         optionsMenu.tap()
-        for submenu in ["Style", "Budget View", "Actions"] {
-            XCTAssertTrue(app.buttons[submenu].waitForExistence(timeout: 5),
-                          "the ellipsis menu should offer '\(submenu)'")
+        for item in ["Clean", "Compact", "Budget View", "Actions"] {
+            XCTAssertTrue(app.buttons[item].waitForExistence(timeout: 5),
+                          "the ellipsis menu should offer '\(item)'")
         }
-        XCTAssertFalse(app.buttons["Clean"].exists, "style options should be inside Style")
+        XCTAssertFalse(app.buttons["Style"].exists, "style choices sit directly in the menu, not in a submenu")
         XCTAssertFalse(app.buttons["Show Overview"].exists, "display options should be inside Budget View")
         XCTAssertFalse(app.buttons["Hidden Categories"].exists,
                        "Hidden Categories belongs to the Actuali logo menu")
@@ -291,12 +291,11 @@ final class BudgetOptionsMenuUITests: XCTestCase {
     }
 
     @MainActor
-    func testStyleSubmenuChangesStyleAndKeepsCompactSettingsAvailable() {
+    func testStyleChoiceChangesStyleAndKeepsCompactSettingsAvailable() {
         let app = XCUIApplication()
         launchBudgetTab(app)
 
         openStyleMenu(app)
-        XCTAssertTrue(app.buttons["Clean"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Compact"].exists)
         app.buttons["Compact"].tap()
 
@@ -329,7 +328,6 @@ final class BudgetOptionsMenuUITests: XCTestCase {
         launchBudgetTab(app)
 
         openStyleMenu(app)
-        XCTAssertTrue(app.buttons["Compact"].waitForExistence(timeout: 5))
         app.buttons["Compact"].tap()
 
         let headerWithTotals = app.buttons.matching(

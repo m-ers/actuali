@@ -28,6 +28,9 @@ enum BudgetCategoryFilter: String, CaseIterable, Identifiable {
 }
 
 /// The ellipsis menu groups display preferences and budget actions.
+///
+/// Every top-level row carries an icon: iOS 26 draws menu icons on the
+/// leading edge, so a row without one starts out of line with the rest.
 struct BudgetOptionsMenu: View {
     @EnvironmentObject private var budgetStore: BudgetStore
 
@@ -46,23 +49,37 @@ struct BudgetOptionsMenu: View {
 
     var body: some View {
         Menu {
-            Menu("Style") {
-                Picker("Style", selection: $budgetStore.budgetDisplayStyle) {
-                    Label("Clean", systemImage: "list.bullet.rectangle")
-                        .tag(BudgetDisplayStyle.clean)
-                    Label("Compact", systemImage: "list.bullet")
-                        .tag(BudgetDisplayStyle.compact)
-                }
-                .pickerStyle(.inline)
+            Picker("Style", selection: $budgetStore.budgetDisplayStyle) {
+                Label("Clean", systemImage: "list.bullet.rectangle")
+                    .tag(BudgetDisplayStyle.clean)
+                Label("Compact", systemImage: "list.bullet")
+                    .tag(BudgetDisplayStyle.compact)
             }
+            .pickerStyle(.inline)
 
-            Button(action: onEditBudgetViewOptions) {
-                Label("Budget View", systemImage: "wallet.bifold")
+            // Both open a sheet, so they share a section apart from the
+            // in-place style choice above and the Actions submenu below.
+            Section {
+                Button(action: onEditBudgetViewOptions) {
+                    Label("Budget View", systemImage: "wallet.bifold")
+                }
+                .accessibilityIdentifier("budgetOptions.budgetView")
+
+                if let onEditMonthNote, monthNote.supported {
+                    Button(action: onEditMonthNote) {
+                        if monthNote.isEmpty {
+                            Label("Add Note", systemImage: "note.text.badge.plus")
+                        } else {
+                            Label("Edit Note", systemImage: "note.text")
+                            Text(monthNote.text)
+                        }
+                    }
+                    .accessibilityIdentifier("budget.monthNote")
+                }
             }
-            .accessibilityIdentifier("budgetOptions.budgetView")
 
             if hasAnyActions {
-                Menu("Actions") {
+                Menu {
                     if let onCopyPreviousMonthBudget, let onSetBudgetsToZero {
                         Section {
                             Button(action: onCopyPreviousMonthBudget) {
@@ -100,19 +117,9 @@ struct BudgetOptionsMenu: View {
                             .disabled(!budgetStore.goalTemplatesEnabled)
                         }
                     }
+                } label: {
+                    Label("Actions", systemImage: "bolt")
                 }
-            }
-
-            if let onEditMonthNote, monthNote.supported {
-                Button(action: onEditMonthNote) {
-                    if monthNote.isEmpty {
-                        Label("Add Note", systemImage: "note.text.badge.plus")
-                    } else {
-                        Label("Edit Note", systemImage: "note.text")
-                        Text(monthNote.text)
-                    }
-                }
-                .accessibilityIdentifier("budget.monthNote")
             }
         } label: {
             Image(systemName: "ellipsis.circle")
