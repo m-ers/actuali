@@ -1758,11 +1758,13 @@ struct BudgetStoreBankSyncTests {
         let budgetId = store.currentBudgetId
         defer { store.currentBudgetId = budgetId }
 
-        // Queued on the main actor, the write's task runs after the switch.
+        // Both are queued on the main actor before the write's own task, so the
+        // switch always comes first. Yielding between them doesn't guarantee
+        // that: on a busy machine the write could finish before the switch.
         let held = Task { try await store.setBankSyncIntervalMinutes(720) }
-        await Task.yield()
-        store.currentBudgetId = "other-bank-sync-tests"
+        let switched = Task { store.currentBudgetId = "other-bank-sync-tests" }
         try await held.value
+        await switched.value
 
         #expect(try intervalWrites(url) == 0)
     }
