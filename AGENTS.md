@@ -144,6 +144,20 @@ Rules that have already bitten:
 - **Search fields we build ourselves don't capitalize or autocorrect** (`PickerSearchBar` fields, `CapsuleSearchField`); the payee picker is the exception, since its field also names a new payee. **Don't chain `.textInputAutocapitalization` / `.autocorrectionDisabled` onto `.searchable`**: they are environment values, so they leak into every sheet presented from inside that view (`UpcomingScheduleSections` opens the schedule editor from within a transaction list).
 - **The clear button's accessibility label is "Clear text"**, the label iOS gives its own.
 
+### SwiftUI Pro skill
+
+`.claude/skills/swiftui-pro/` is Paul Hudson's [SwiftUI Pro](https://github.com/twostraws/SwiftUI-Agent-Skill) review skill (MIT), copied from upstream commit `f2920b6` (v2.0.0) so its rules change only through a PR here. To update it, copy `swiftui-pro/SKILL.md`, `swiftui-pro/references/` and `LICENSE` from a newer commit and change the commit above. Don't edit the copied files; put exceptions in this list.
+
+Run it as `/swiftui-pro`, or narrow it (`/swiftui-pro check accessibility`). Its deprecated-API, accessibility, data-flow, performance and iPhone Duo rules apply. Where it disagrees with this file, this file wins:
+
+- **Files stay as they are.** Don't split a file into one type each, move `some View` helpers out to new files, or add a shared design-constants enum: fewest files, no speculative abstractions.
+- **`BudgetStore` stays an `ObservableObject`.** Moving it to `@Observable` is an architecture change for its own PR, not a review finding.
+- **UIKit is fine where the Search rules use it** (`CategorySearchField`).
+- **Keep `ContentUnavailableView.search(text:)`.** The text-free form only finds the query under `.searchable`, and the Search rules use one form for all three kinds.
+- **`String(format:)` is right for localized format strings and fixed data formats** (`YYYY-MM-DD` for the server, the hex counter in `HLCTimestamp`). Flag it only where it formats a number or date for display: `"%.2f"` ignores the locale's decimal separator.
+- **The deployment target is iOS 18.** An iOS 26 or 27 API it recommends goes behind `#available` with the iOS 18 path kept.
+- **Fix a whole-codebase review in small PRs, one rule or theme each**, not as one sweep.
+
 ### AI features
 
 Anything that sends the user's data to their AI provider is an `AIFeature` (`Services/LLM/AIDataAccess.swift`). Three layers carry data from a permission to a prompt, and each only gets what the one before let through:
