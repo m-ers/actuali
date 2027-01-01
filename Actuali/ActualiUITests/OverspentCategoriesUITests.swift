@@ -3,10 +3,10 @@ import XCTest
 /// End-to-end check for the overspent workflow (GH #138), now that the
 /// check-in card and its dedicated list are replaced by the status strip.
 ///
-/// Demo data has no overspent categories, so the Overspent filter must start
-/// empty. Overspending Rent through the real edit sheet must make the filter
-/// isolate Rent in the budget table; covering it from Rent's own balance
-/// must empty the filter again.
+/// Demo data has no overspent categories, so Clean must start without the
+/// overspent notice. Overspending Rent through the real edit sheet must bring
+/// it up, and tapping it must isolate Rent in the budget table; covering it
+/// from Rent's own balance must empty the filter, which the same line clears.
 final class OverspentCategoriesUITests: XCTestCase {
     @MainActor
     func testOverspentFilterIsolatesAndResolvesOverspentCategories() {
@@ -24,15 +24,12 @@ final class OverspentCategoriesUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Details for Groceries"].firstMatch.waitForExistence(timeout: 10),
                       "budget table did not load")
 
-        // Demo data is within budget everywhere: nothing to show.
-        tapBudgetFilter(app, "overspent")
-        let emptyState = app.staticTexts["No Matching Categories"]
-        XCTAssertTrue(emptyState.waitForExistence(timeout: 10),
-                      "overspent filter matched something with nothing overspent")
-        attachScreenshot(app, name: "1-overspent-filter-empty")
+        // Demo data is within budget everywhere: nothing to point at.
+        let notice = app.buttons["budgetFilter-overspent"]
+        XCTAssertFalse(notice.exists, "an overspent notice with nothing overspent")
+        attachScreenshot(app, name: "1-nothing-overspent")
 
         // Rent has a $1,850 payment even on day 1; Coffee has no spending then.
-        tapBudgetFilter(app, "all")
         setBudget(app, category: "Rent", centsKeystrokes: "100")
         scrollToTop(app)
         tapBudgetFilter(app, "overspent")
@@ -60,12 +57,18 @@ final class OverspentCategoriesUITests: XCTestCase {
                       "the balance did not open the cover flow")
         app.buttons["Move"].tap()
 
-        XCTAssertTrue(emptyState.waitForExistence(timeout: 10),
+        XCTAssertTrue(app.staticTexts["No Matching Categories"].waitForExistence(timeout: 10),
                       "Rent still matched the overspent filter after covering it")
-        attachScreenshot(app, name: "3-overspent-filter-cleared")
+        attachScreenshot(app, name: "3-overspent-filter-empty")
+
+        // The line outlives its last category, or the filter would be stuck on.
+        tapBudgetFilter(app, "overspent")
+        XCTAssertTrue(app.buttons["Details for Groceries"].firstMatch.waitForExistence(timeout: 5),
+                      "tapping the filter in use should show every category again")
+        XCTAssertFalse(notice.exists, "nothing is overspent any more")
     }
 
-    /// The status strip is pinned above the (possibly scrolled) budget list.
+    /// The notice scrolls with the budget table, at its top.
     @MainActor
     private func scrollToTop(_ app: XCUIApplication) {
         for _ in 0..<8 where !app.navigationBars["Budget"].isHittable {

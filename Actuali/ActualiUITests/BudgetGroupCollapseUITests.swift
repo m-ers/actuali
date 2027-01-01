@@ -37,22 +37,12 @@ final class BudgetGroupCollapseUITests: XCTestCase {
                       "expanding Essentials should restore its categories")
     }
 
-    @MainActor
-    func testCleanIncomingHeaderTogglesWhilePushingTheCurrentOne() {
-        assertIncomingHeaderToggles(displayStyle: "clean")
-    }
-
-    @MainActor
-    func testCompactIncomingHeaderTogglesWhilePushingTheCurrentOne() {
-        assertIncomingHeaderToggles(displayStyle: "compact")
-    }
-
     /// Scrolls until the second group's header is part way into the top bar,
     /// where the bar draws it, and taps the part still below the bar.
     @MainActor
-    private func assertIncomingHeaderToggles(displayStyle: String) {
+    func testCompactIncomingHeaderTogglesWhilePushingTheCurrentOne() {
         let app = XCUIApplication()
-        app.launchArguments = ["-loadDemoData", "-initialTab", "1", "-budgetDisplayStyle", displayStyle]
+        app.launchArguments = ["-loadDemoData", "-initialTab", "1", "-budgetDisplayStyle", "compact"]
         app.launch()
         app.tabBars.buttons["Budget"].tap()
 
@@ -300,6 +290,35 @@ final class BudgetGroupCollapseUITests: XCTestCase {
             headerTravel + 30,
             "the category row should continue under the pinned compact group header"
         )
+    }
+
+    /// Clean keeps only the month's title in place, so a header leaves with
+    /// its rows.
+    @MainActor
+    func testCleanGroupHeaderScrollsWithItsCategories() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-loadDemoData", "-budgetDisplayStyle", "clean", "-hideZeroBudgetCategories", "NO",
+                               "-collapsedBudgetGroups", "", "-initialTab", "1"]
+        app.launch()
+
+        let header = groupHeader("Essentials, ", in: app)
+        XCTAssertTrue(header.waitForExistence(timeout: 10))
+        let row = app.buttons["Details for Internet"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+
+        let headerY = header.frame.minY
+        let rowY = row.frame.minY
+        let start = row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(
+            forDuration: 0.05,
+            thenDragTo: start.withOffset(CGVector(dx: 0, dy: -120)),
+            withVelocity: .slow,
+            thenHoldForDuration: 0.2
+        )
+
+        let rowTravel = rowY - row.frame.minY
+        XCTAssertGreaterThan(rowTravel, 30, "the category rows should scroll")
+        XCTAssertEqual(headerY - header.frame.minY, rowTravel, accuracy: 2, "the header should scroll along")
     }
 
     @MainActor

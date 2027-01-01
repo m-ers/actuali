@@ -5,7 +5,9 @@ import SwiftUI
 /// closes.
 struct BudgetMoreMenu: View {
     @EnvironmentObject private var budgetStore: BudgetStore
+    @Environment(\.locale) private var locale
 
+    @Binding var filter: BudgetCategoryFilter
     let canAddCategory: Bool
     let monthNote: EntityNote
     let perform: (BudgetMenuAction) -> Void
@@ -37,6 +39,21 @@ struct BudgetMoreMenu: View {
         }
 
         Section {
+            // Compact has these as chips; Clean's header only points out what
+            // needs a look.
+            if let budget = budgetStore.currentBudgetMonth,
+               budgetStore.budgetDisplayStyle == .clean, budgetStore.showBudgetCheckInStrip {
+                Picker("Filter", systemImage: "line.3.horizontal.decrease", selection: $filter) {
+                    ForEach(BudgetCategoryFilter.allCases) { filter in
+                        Text(filter.title(
+                            count: budget.categoryBudgets.count(where: filter.includes),
+                            isTrackingBudget: budget.isTrackingBudget,
+                            locale: locale
+                        ))
+                    }
+                }
+                .pickerStyle(.menu)
+            }
             BudgetViewMenu(perform: perform)
         }
     }
@@ -47,7 +64,7 @@ struct BudgetMoreMenu: View {
         Text("Budget")
             .toolbar {
                 MoreToolbarMenu {
-                    BudgetMoreMenu(canAddCategory: true, monthNote: .unsupported, perform: { _ in })
+                    BudgetMoreMenu(filter: .constant(.all), canAddCategory: true, monthNote: .unsupported, perform: { _ in })
                 }
             }
     }

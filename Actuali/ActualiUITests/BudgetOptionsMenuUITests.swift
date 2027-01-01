@@ -2,11 +2,11 @@ import XCTest
 
 /// The More menu’s month note and display options sheet.
 final class BudgetOptionsMenuUITests: XCTestCase {
-    @MainActor private func launchBudgetTab(_ app: XCUIApplication) {
+    @MainActor private func launchBudgetTab(_ app: XCUIApplication, style: String = "clean") {
         app.launchArguments = [
             "-loadDemoData",
             "-initialTab", "1",
-            "-budgetDisplayStyle", "clean",
+            "-budgetDisplayStyle", style,
             "-hideZeroBudgetCategories", "NO",
             "-showCompactBudgetOverview", "YES",
             "-showCleanBudgetOverview", "YES",
@@ -364,7 +364,7 @@ final class BudgetOptionsMenuUITests: XCTestCase {
         closeBudgetViewSheet(app)
         XCTAssertTrue(topBox.waitForNonExistence(timeout: 5), "turning Show Overview off hides the summary")
         XCTAssertTrue(app.buttons["budget.readyToBudget"].waitForExistence(timeout: 5),
-                      "with the overview hidden, a Ready to Budget row keeps the amount in view")
+                      "with the overview hidden, a row of its own keeps the amount in view")
 
         app.terminate()
         app.launchArguments = [
@@ -417,7 +417,7 @@ final class BudgetOptionsMenuUITests: XCTestCase {
         closeBudgetViewSheet(app)
         let row = app.buttons["budget.readyToBudget"]
         XCTAssertTrue(row.waitForExistence(timeout: 5))
-        XCTAssertTrue(row.label.hasPrefix("Overbudgeted,"), "negative funds must not read Ready to Budget")
+        XCTAssertTrue(row.label.hasPrefix("Overbudgeted,"), "negative funds must not read To Budget")
 
         openBudgetViewMenu(in: app)
         let restoreOverview = budgetViewToggle(app, "budgetView.showOverview")
@@ -443,7 +443,7 @@ final class BudgetOptionsMenuUITests: XCTestCase {
     @MainActor
     func testStatusFilterStripTogglesFromBudgetViewSheet() {
         let app = XCUIApplication()
-        launchBudgetTab(app)
+        launchBudgetTab(app, style: "compact")
 
         let allChip = app.buttons["budgetFilter-all"]
         openBudgetViewMenu(in: app)
@@ -468,6 +468,32 @@ final class BudgetOptionsMenuUITests: XCTestCase {
         closeBudgetViewSheet(app)
         XCTAssertEqual(allChip.waitForExistence(timeout: 5), startedShown,
                        "toggling back should restore the original state")
+    }
+
+    /// Clean has the filters in the More menu, so switching them off has to
+    /// take that entry along, and a filter in use with it.
+    @MainActor
+    func testStatusFiltersOffClearsTheFilterInClean() {
+        let app = XCUIApplication()
+        launchBudgetTab(app)
+        // Paid on the first of the month, so there is nothing left in it.
+        let rent = app.buttons["Details for Rent"].firstMatch
+        XCTAssertTrue(rent.waitForExistence(timeout: 10))
+
+        openBudgetMoreMenu(in: app, submenu: "Filter")
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'On track'")).firstMatch.tap()
+        let inUse = app.buttons["budgetFilter-onTrack"]
+        XCTAssertTrue(inUse.waitForExistence(timeout: 5))
+        XCTAssertFalse(rent.exists)
+
+        openBudgetViewMenu(in: app)
+        tapSwitch(budgetViewToggle(app, "budgetView.showBudgetCheckInStrip"))
+        closeBudgetViewSheet(app)
+        XCTAssertTrue(inUse.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(rent.waitForExistence(timeout: 5), "no filter may stay on without a way to clear it")
+
+        openBudgetMoreMenu(in: app)
+        XCTAssertFalse(app.buttons["Filter"].exists)
     }
 
     @MainActor

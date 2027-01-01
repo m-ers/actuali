@@ -38,9 +38,10 @@ final class CategoryReorderModeUITests: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Transactions for \(name) in")).firstMatch
     }
 
-    @MainActor private func drag(_ from: XCUIElement, to target: XCUIElement, above: Bool = true) {
+    @MainActor private func drag(_ from: XCUIElement, to target: XCUIElement, above: Bool = true, offset: CGFloat = 0) {
         let start = from.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         let end = target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: above ? 0.0 : 1.0))
+            .withOffset(CGVector(dx: 0, dy: offset))
         start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.4)
     }
 
@@ -50,6 +51,8 @@ final class CategoryReorderModeUITests: XCTestCase {
         XCTAssertFalse(handle(app, "Groceries").exists, "no handles in the normal table")
         enterReorderMode(app)
         XCTAssertTrue(handle(app, "Essentials").exists, "groups have handles too")
+        let title = app.buttons["budget.monthStepper"]
+        XCTAssertTrue((title.value as? String)?.contains("To Budget") == true, "the title stands in for the summary")
         leaveReorderMode(app)
         XCTAssertFalse(handle(app, "Groceries").exists)
     }
@@ -167,7 +170,9 @@ final class CategoryReorderModeUITests: XCTestCase {
         // different row and compare the moved row with itself.
         let aboveId = above.identifier
         XCTAssertNotEqual(lastId, aboveId, "the two handles must be different groups")
-        drag(last, to: above)
+        // The groups fold to their names once one is lifted, which moves `above`
+        // away from where it is now, so aim a row higher to pass it for sure.
+        drag(last, to: above, offset: -44)
         sleep(2)
         // Resolve the on-screen copy, as the dedupe did: the same handle can
         // appear twice and the first copy may be the off-screen one.

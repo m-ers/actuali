@@ -30,17 +30,12 @@ final class BudgetDisplayStyleUITests: XCTestCase {
         XCTAssertTrue(groceries.waitForExistence(timeout: 10),
                       "demo data should show the Essentials categories")
 
-        let checkInStrip = app.buttons["budgetFilter-all"]
-        XCTAssertTrue(checkInStrip.waitForExistence(timeout: 5),
-                      "the check-in strip should be visible in Clean")
-        let overview = app.descendants(matching: .any)["budget.topBox"]
-        XCTAssertTrue(overview.waitForExistence(timeout: 5),
+        XCTAssertTrue(app.descendants(matching: .any)["budget.topBox"].waitForExistence(timeout: 5),
                       "the Clean overview should be visible")
-        XCTAssertLessThan(
-            checkInStrip.frame.maxY,
-            overview.frame.minY,
-            "the check-in strip should sit above the Clean overview"
-        )
+        XCTAssertFalse(app.buttons["budgetFilter-all"].exists,
+                       "Clean keeps its filters in the options menu")
+        XCTAssertFalse(app.buttons["budgetFilter-overspent"].exists,
+                       "nothing in the demo is overspent")
         XCTAssertTrue(budgetedCaption(in: app).waitForExistence(timeout: 10),
                       "clean rows carry a 'Budgeted:' caption")
     }
@@ -462,7 +457,7 @@ final class BudgetDisplayStyleUITests: XCTestCase {
     }
 
     @MainActor
-    func testCheckInStripFiltersUnassignedCategoriesInPlace() {
+    func testFilterMenuFiltersUnassignedCategoriesInPlace() {
         let app = XCUIApplication()
         app.launchArguments = [
             "-loadDemoData", "-budgetDisplayStyle", "clean",
@@ -491,13 +486,13 @@ final class BudgetDisplayStyleUITests: XCTestCase {
         app.buttons["Save"].tap()
         XCTAssertTrue(amount.waitForNonExistence(timeout: 5))
 
-        for _ in 0..<8 {
-            app.swipeDown()
-        }
-        tapBudgetFilter(app, "unassigned")
+        openBudgetMoreMenu(in: app, submenu: "Filter")
+        let notFunded = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Not funded'")).firstMatch
+        XCTAssertTrue(notFunded.waitForExistence(timeout: 5), "the menu should offer every filter")
+        notFunded.tap()
 
         XCTAssertTrue(app.buttons["Details for Parking"].waitForExistence(timeout: 5),
-                      "the horizontal check-in filter keeps matching categories in the budget table")
+                      "the filter keeps matching categories in the budget table")
         XCTAssertFalse(app.buttons["Details for Groceries"].exists)
     }
 

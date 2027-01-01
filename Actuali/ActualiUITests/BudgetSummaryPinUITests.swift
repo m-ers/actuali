@@ -1,9 +1,10 @@
 import XCTest
 
-/// The Budget summary bar is pinned outside the scrolling table (GH #155), so
-/// it can't move with the table. Any navigation bar that resizes with the
-/// scroll — a large title stretching on overscroll, or collapsing on scroll-up
-/// — therefore slides over it (GH #253). Assert the bar stays a fixed height.
+/// What's left to budget stays in view while the table scrolls (GH #155):
+/// Compact pins its summary over the table, Clean lets it scroll away and puts
+/// the amount under the month. Neither works with a navigation bar that resizes
+/// with the scroll — a large title stretching on overscroll, or collapsing on
+/// scroll-up — so assert the bar stays a fixed height (GH #253).
 final class BudgetSummaryPinUITests: XCTestCase {
     @MainActor
     func testUncategorizedBarOffersGroceriesForWholeFoods() {
@@ -55,6 +56,54 @@ final class BudgetSummaryPinUITests: XCTestCase {
                        "pulling to refresh must not stretch the bar over the summary")
     }
 
+    /// The header reads as one column: the amount, and what needs a look.
+    @MainActor
+    func testCleanSummaryAndNoticesShareALeftEdge() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-loadDemoData", "-budgetDisplayStyle", "clean", "-showCleanBudgetOverview", "YES",
+                               "-showBudgetedAmounts", "YES", "-seedUncategorized", "-initialTab", "1"]
+        app.launch()
+
+        let summary = app.buttons["budgetToBudgetAction"]
+        XCTAssertTrue(summary.waitForExistence(timeout: 10))
+        for part in ["To Budget", "spent", "budgeted"] {
+            XCTAssertTrue(summary.label.contains(part), "the summary should say '\(part)', it says: \(summary.label)")
+        }
+        let notice = app.descendants(matching: .any).matching(identifier: "budgetUncategorized").firstMatch
+        XCTAssertTrue(notice.waitForExistence(timeout: 10))
+        // The summary's text sits 4 pt inside its tap target.
+        XCTAssertEqual(notice.frame.minX, summary.frame.minX + 4, accuracy: 1)
+        XCTAssertLessThan(notice.frame.midX, app.windows.firstMatch.frame.midX)
+        XCTAssertGreaterThanOrEqual(notice.frame.height, 43.999, "the notice needs a full-size tap target")
+    }
+
+    @MainActor
+    func testToBudgetMovesIntoTheTitleWhileScrolled() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-loadDemoData", "-budgetDisplayStyle", "clean", "-showCleanBudgetOverview", "YES",
+                               "-collapsedBudgetGroups", "", "-initialTab", "1"]
+        app.launch()
+
+        let summary = app.buttons["budgetToBudgetAction"]
+        XCTAssertTrue(summary.waitForExistence(timeout: 10))
+        let title = app.buttons["budget.monthStepper"]
+        func titleShowsAmount(_ shows: Bool) -> Bool {
+            let holdsIt = NSPredicate(format: shows ? "value CONTAINS 'To Budget'" : "NOT value CONTAINS 'To Budget'")
+            let change = XCTNSPredicateExpectation(predicate: holdsIt, object: title)
+            return XCTWaiter().wait(for: [change], timeout: 5) == .completed
+        }
+        XCTAssertTrue(titleShowsAmount(false), "at the top the summary has the amount to itself")
+
+        app.swipeUp()
+        XCTAssertTrue(titleShowsAmount(true), "the title takes over once the summary is gone")
+        XCTAssertFalse(summary.exists && summary.isHittable)
+
+        for _ in 0..<4 where !(summary.exists && summary.isHittable) {
+            app.swipeDown()
+        }
+        XCTAssertTrue(titleShowsAmount(false), "and hands it back at the top")
+    }
+
     @MainActor
     func testMonthStepperStaysReachableAfterScrolling() {
         let app = XCUIApplication()
@@ -75,7 +124,7 @@ final class BudgetSummaryPinUITests: XCTestCase {
     @MainActor
     func testMonthStepperIsCenteredInTheHeader() {
         let app = XCUIApplication()
-        app.launchArguments = ["-loadDemoData", "-initialTab", "1"]
+        app.launchArguments = ["-loadDemoData", "-budgetDisplayStyle", "clean", "-initialTab", "1"]
         app.launch()
 
         assertMonthStepperIsCentered(app)
@@ -87,7 +136,7 @@ final class BudgetSummaryPinUITests: XCTestCase {
             for size in ["UICTContentSizeCategoryL", "UICTContentSizeCategoryXXXL"] {
                 let app = XCUIApplication()
                 app.launchArguments = [
-                    "-loadDemoData", "-initialTab", "1",
+                    "-loadDemoData", "-budgetDisplayStyle", "clean", "-initialTab", "1",
                     "-AppleLanguages", "(\(language))", "-AppleLocale", language,
                     "-UIPreferredContentSizeCategoryName", size,
                 ]
@@ -115,8 +164,12 @@ final class BudgetSummaryPinUITests: XCTestCase {
 
         let restingFrame = header.frame
         app.swipeUp()
-        XCTAssertEqual(header.frame, restingFrame, "the month picker must stay pinned while scrolling")
+        // Clean adds the amount under the month, so it may grow, not move.
         XCTAssertTrue(header.isHittable)
+        XCTAssertEqual(header.frame.midX, restingFrame.midX, accuracy: 2, "the month must stay centered while scrolling")
+        XCTAssertGreaterThanOrEqual(header.frame.minY, navBar.frame.minY - 1)
+        XCTAssertLessThanOrEqual(header.frame.maxY, navBar.frame.maxY + 1, "both lines must fit the bar")
+        XCTAssertLessThanOrEqual(app.buttons["budget.switchBudget"].frame.maxX, header.frame.minX)
     }
 
     @MainActor
@@ -127,9 +180,6 @@ final class BudgetSummaryPinUITests: XCTestCase {
             "-budgetDisplayStyle", "clean",
             "-showCompactBudgetOverview", "YES",
             "-showCleanBudgetOverview", "YES",
-            // The status strip now sits above the summary in both styles, so
-            // hide it here: this test measures the summary cards themselves.
-            "-showBudgetCheckInStrip", "NO",
             "-initialTab", "1",
         ]
         app.launch()
@@ -142,13 +192,7 @@ final class BudgetSummaryPinUITests: XCTestCase {
                       "the clean budget summary should be visible")
         let budgetNavBar = app.navigationBars.firstMatch
         XCTAssertTrue(budgetNavBar.exists)
-        var budgetFrame = budgetBox.frame
-        if #available(iOS 27.0, *) {} else if #available(iOS 26.0, *) {
-            // On iOS 26 a Liquid Glass card reports the frame of what's inside
-            // it, not its own padding (16 pt a side, 8 pt plus the summary's own
-            // 4 pt above and below), so put it back to compare card edges.
-            budgetFrame = budgetFrame.insetBy(dx: -16, dy: -12)
-        }
+        let budgetFrame = budgetBox.frame
         let budgetWindow = app.windows.firstMatch.frame
         let monthHeader = app.descendants(matching: .any)["budget.monthStepper"]
         XCTAssertTrue(monthHeader.exists)
@@ -167,77 +211,79 @@ final class BudgetSummaryPinUITests: XCTestCase {
         let accountsFrame = accountsBox.frame
         let accountsWindow = app.windows.firstMatch.frame
 
-        XCTAssertEqual(accountsFrame.minY - accountsNavBar.frame.maxY,
+        // Budget's is bare text, which sits a little lower than a card.
+        XCTAssertEqual(accountsFrame.minY - accountsNavBar.frame.maxY + 8,
                        budgetTopGap, accuracy: 2,
-                       "the first summary should have the same toolbar gap")
+                       "the summary should keep its toolbar gap")
         XCTAssertEqual(accountsFrame.minX - accountsWindow.minX,
                        budgetLeadingInset, accuracy: 2,
-                       "the summary boxes should share a leading inset")
+                       "the summaries should share a leading inset")
         XCTAssertEqual(accountsWindow.maxX - accountsFrame.maxX,
                        budgetTrailingInset, accuracy: 2,
-                       "the summary boxes should share a trailing inset")
+                       "the summaries should share a trailing inset")
     }
 
-    /// The uncategorized bar sits above the pinned summary. With the status
-    /// strip hidden the bar is the top surface, so it keeps the standardized
-    /// 8 pt top gutter; `testStatusStripKeepsTheTopGutter` covers the default
-    /// layout where the strip is on top. Demo data is fully categorized
-    /// on-budget, so `-seedUncategorized` seeds the transaction that makes the
-    /// bar render — no other test in the suite can see it.
+    /// Uncategorized transactions are a line under Clean's summary, and leave
+    /// with it. Demo data is fully categorized on-budget, so
+    /// `-seedUncategorized` seeds the transaction that makes the line render.
     @MainActor
-    func testUncategorizedBarSitsAboveTheSummary() {
+    func testUncategorizedNoticeSitsUnderTheSummary() {
         let app = XCUIApplication()
         app.launchArguments = [
             "-loadDemoData",
             "-budgetDisplayStyle", "clean",
             "-seedUncategorized",
             "-showCleanBudgetOverview", "YES",
-            // The status strip sits above the bar (GH #546); hide it so the
-            // bar is the top surface whose gutter this test measures.
+            // It isn't a filter, so it stays when those are off.
             "-showBudgetCheckInStrip", "NO",
+            "-collapsedBudgetGroups", "",
         ]
         app.launch()
 
         app.tabBars.buttons["Budget"].tap()
 
-        let bar = app.descendants(matching: .any)
+        let notice = app.descendants(matching: .any)
             .matching(identifier: "budgetUncategorized").firstMatch
-        XCTAssertTrue(bar.waitForExistence(timeout: 10),
-                      "the seeded uncategorized transaction should render the bar")
+        XCTAssertTrue(notice.waitForExistence(timeout: 10),
+                      "the seeded uncategorized transaction should render the notice")
         let box = app.descendants(matching: .any)
             .matching(identifier: "budget.topBox").firstMatch
-        XCTAssertTrue(box.waitForExistence(timeout: 10),
-                      "the clean summary should render below the bar")
+        XCTAssertTrue(box.waitForExistence(timeout: 10))
 
-        XCTAssertLessThanOrEqual(bar.frame.maxY, box.frame.minY,
-                                 "the uncategorized bar must stay above the pinned summary")
-        let navBar = app.navigationBars.firstMatch
-        XCTAssertTrue(navBar.exists)
-        XCTAssertEqual(bar.frame.minY - navBar.frame.maxY, 8, accuracy: 2,
-                       "the bar must keep the standardized top gutter (TopBoxLayout.verticalContentMargin)")
+        XCTAssertGreaterThanOrEqual(notice.frame.minY, box.frame.maxY - 1)
+        XCTAssertEqual(box.frame.minY - app.navigationBars.firstMatch.frame.maxY, 16, accuracy: 2,
+                       "the summary must keep its gap below the bar")
+
+        app.swipeUp()
+        XCTAssertFalse(notice.exists && notice.isHittable, "the notice scrolls away with the summary")
     }
 
-    /// The status strip is shown by default and has been the top surface
-    /// since GH #546, so it keeps the same 8 pt top gutter as every other
-    /// top box.
+    /// With the filters on, as by default, the top surface depends on the
+    /// style. Clean's is the summary, bare text 16 pt below the bar. Compact's
+    /// is the status strip, whose 44 pt targets hold their own space around the
+    /// chips, so it starts right under the bar.
     @MainActor
-    func testStatusStripKeepsTheTopGutter() {
-        let app = XCUIApplication()
-        app.launchArguments = [
-            "-loadDemoData",
-            "-budgetDisplayStyle", "clean",
-            "-showBudgetCheckInStrip", "YES",
-        ]
-        app.launch()
+    func testTopSurfaceKeepsItsGutterWithFiltersOn() {
+        for (style, gutter) in [("clean", 16.0), ("compact", 0.0)] {
+            let app = XCUIApplication()
+            app.launchArguments = [
+                "-loadDemoData",
+                "-budgetDisplayStyle", style,
+                "-showCleanBudgetOverview", "YES",
+                "-showBudgetCheckInStrip", "YES",
+            ]
+            app.launch()
 
-        app.tabBars.buttons["Budget"].tap()
+            app.tabBars.buttons["Budget"].tap()
 
-        let chip = app.buttons["budgetFilter-all"]
-        XCTAssertTrue(chip.waitForExistence(timeout: 10),
-                      "the status strip should be the top surface")
-        let navBar = app.navigationBars.firstMatch
-        XCTAssertTrue(navBar.exists)
-        XCTAssertEqual(chip.frame.minY - navBar.frame.maxY, 8, accuracy: 2,
-                       "the strip must keep the standardized top gutter (TopBoxLayout.verticalContentMargin)")
+            let top = style == "clean"
+                ? app.descendants(matching: .any).matching(identifier: "budget.topBox").firstMatch
+                : app.buttons["budgetFilter-all"]
+            XCTAssertTrue(top.waitForExistence(timeout: 10), "\(style) has no top surface")
+            let navBar = app.navigationBars.firstMatch
+            XCTAssertTrue(navBar.exists)
+            XCTAssertEqual(top.frame.minY - navBar.frame.maxY, gutter, accuracy: 2,
+                           "\(style) must keep its top gutter")
+        }
     }
 }

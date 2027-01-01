@@ -15,11 +15,11 @@ final class BudgetMoreMenuUITests: XCTestCase {
     @MainActor
     func testWholeMenuFitsOnScreen() {
         let app = XCUIApplication()
-        launchBudgetTab(app)
+        launchBudgetTab(app, arguments: ["-showHiddenCategories", "NO", "-showBudgetCheckInStrip", "YES"])
         openBudgetMoreMenu(in: app)
 
         for action in ["New Category", "New Group", "Reorder", "Month Note", "Copy Last Month's Budget",
-                       "Set Budgets to Zero", "Templates", "View"] {
+                       "Set Budgets to Zero", "Templates", "Filter", "View"] {
             let item = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", action)).firstMatch
             XCTAssertTrue(item.waitForExistence(timeout: 5), "the More menu should offer '\(action)'")
             XCTAssertTrue(item.isHittable, "'\(action)' should not need scrolling")
@@ -39,6 +39,32 @@ final class BudgetMoreMenuUITests: XCTestCase {
         openBudgetMoreMenu(in: app)
         app.buttons["New Category"].tap()
         XCTAssertTrue(app.navigationBars["New Category"].waitForExistence(timeout: 5))
+    }
+
+    /// Clean's header only points out what is overspent, so the menu has all
+    /// the filters, and the header names the one in use and clears it.
+    @MainActor
+    func testFilterMenuFiltersAndTheHeaderClearsIt() {
+        let app = XCUIApplication()
+        launchBudgetTab(app, arguments: ["-showBudgetCheckInStrip", "YES", "-hideZeroBudgetCategories", "NO",
+                                         "-collapsedBudgetGroups", ""])
+        // Paid on the first of the month, so there is nothing left in it.
+        let rent = app.buttons["Details for Rent"].firstMatch
+        XCTAssertTrue(rent.waitForExistence(timeout: 10))
+        let inUse = app.buttons["budgetFilter-onTrack"]
+        XCTAssertFalse(inUse.exists)
+
+        openBudgetMoreMenu(in: app, submenu: "Filter")
+        let onTrack = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'On track'")).firstMatch
+        XCTAssertTrue(onTrack.waitForExistence(timeout: 5), "the menu should offer every filter")
+        onTrack.tap()
+
+        XCTAssertTrue(rent.waitForNonExistence(timeout: 5), "a fully spent category isn't on track")
+        XCTAssertTrue(inUse.waitForExistence(timeout: 5), "the header should name the filter in use")
+        XCTAssertTrue(inUse.isSelected)
+        inUse.tap()
+        XCTAssertTrue(rent.waitForExistence(timeout: 5), "tapping it should clear the filter")
+        XCTAssertFalse(inUse.exists)
     }
 
     @MainActor

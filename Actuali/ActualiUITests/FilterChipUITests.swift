@@ -8,7 +8,7 @@ final class FilterChipUITests: XCTestCase {
     @MainActor
     func testCompactChipsKeepFullSizeTapTargets() {
         let app = XCUIApplication()
-        app.launchArguments = ["-loadDemoData", "-budgetDisplayStyle", "clean",
+        app.launchArguments = ["-loadDemoData", "-budgetDisplayStyle", "compact",
                                "-showBudgetCheckInStrip", "YES", "-initialTab", "1",
                                "-resetStatusFilterState"]
         app.launch()

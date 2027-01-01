@@ -131,9 +131,9 @@ struct CompactBudgetPresentationTests {
         ])
     }
 
-    /// GH #562: the Clean summary drops the Budgeted cell but keeps both rows,
-    /// so the card changes content, not height, when the preference goes off.
-    @Test @MainActor func cleanSummaryKeepsBothRowsWithoutBudgeted() throws {
+    /// GH #562: the Clean summary drops the budgeted amount but keeps its line,
+    /// so it changes content, not height, when the preference goes off.
+    @Test @MainActor func cleanSummaryKeepsItsHeightWithoutBudgeted() throws {
         let budget = BudgetMonth(
             month: "2026-08",
             categoryBudgets: [

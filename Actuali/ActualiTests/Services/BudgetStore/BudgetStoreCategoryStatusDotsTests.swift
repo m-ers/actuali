@@ -72,6 +72,20 @@ struct BudgetStoreCategoryStatusDotsTests {
         #expect(reset.categoryStatusColors?["spending"] == nil)
     }
 
+    /// Clean's To Budget shares the overspent rows' red, and gives nothing
+    /// away with Hide Balances on (GH #913).
+    @Test func quietAmountIsOnlyColoredBelowZero() {
+        let store = BudgetStore.previewInstance()
+        let wasHidden = store.hideBalances
+        defer { store.hideBalances = wasHidden }
+        store.hideBalances = false
+        #expect(store.quietAmountColor(-100) == store.categoryStatusDotColor(for: .overspent))
+        #expect(store.quietAmountColor(0) == .primary)
+        #expect(store.quietAmountColor(100, otherwise: .secondary) == .secondary)
+        store.hideBalances = true
+        #expect(store.quietAmountColor(-100) == .primary)
+    }
+
     @Test func unrecognizedRGBColorSpaceDoesNotBecomeGrayscale() {
         let key = "categoryStatusDotColors"
         let saved = UserDefaults.standard.object(forKey: key)

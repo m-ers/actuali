@@ -946,7 +946,7 @@ final class BudgetStore: ObservableObject {
         }
     }
 
-    /// Whether the Clean Budget view style shows its pinned monthly summary.
+    /// Whether the Clean Budget view style shows its monthly summary.
     /// Defaults on.
     @Published var showCleanBudgetOverview: Bool = true {
         didSet {
@@ -1175,10 +1175,11 @@ final class BudgetStore: ObservableObject {
         categoryStatusDotColors.removeValue(forKey: state.rawValue)
     }
 
-    /// Whether Budget shows the status filter strip above the category list.
-    /// Persisted to UserDefaults, defaults to on. It costs a row of vertical
-    /// space on a phone, so a budget that never needs the filters can reclaim
-    /// it — hiding the strip drops any active filter with it.
+    /// Whether Budget shows the status filters: a strip above the category list
+    /// in Compact, the Filter menu and the overspent line in Clean. Persisted to
+    /// UserDefaults, defaults to on. The strip costs a row of vertical space on
+    /// a phone, so a budget that never needs the filters can reclaim it. Turning
+    /// them off drops any active filter too.
     @Published var showBudgetCheckInStrip: Bool = true {
         didSet {
             UserDefaults.standard.set(showBudgetCheckInStrip, forKey: "showBudgetCheckInStrip")
@@ -1244,8 +1245,8 @@ final class BudgetStore: ObservableObject {
         }
     }
 
-    /// Whether the Budget tab leaves out the Income group. The summary card
-    /// still shows income. Persisted per budget, defaults to off.
+    /// Whether the Budget tab leaves out the Income group. Persisted per
+    /// budget, defaults to off.
     @Published var hideIncomeGroup: Bool = false {
         didSet {
             if hideIncomeGroup != oldValue {
